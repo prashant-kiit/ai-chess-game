@@ -1,0 +1,52 @@
+services:
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-chess}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-chess}
+      POSTGRES_DB: chess
+    ports:
+      - "5432:5432"
+    volumes:
+      # postgres 18+ wants a single mount at /var/lib/postgresql and puts data in
+      # a major-version subdirectory. Mounting .../data instead fails to start.
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER"]
+      interval: 5s
+      retries: 10
+
+  backend:
+    build: ./backend
+    # --workers must stay unset: one worker only.
+    # See docs/adr/0005-in-process-connection-registry-caps-one-worker.md
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    environment:
+      APP_DEBUG: "true"
+      APP_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-chess}:${POSTGRES_PASSWORD:-chess}@db:5432/chess
+      APP_JWT_SECRET: ${APP_JWT_SECRET:-dev-secret-change-me}
+      APP_CORS_ORIGINS: '["http://localhost:5173"]'
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./backend:/app
+    depends_on:
+      db:
+        condition: service_healthy
+
+  frontend:
+    build: ./frontend
+    command: npm run dev -- --host 0.0.0.0
+    environment:
+      # The browser sits outside the compose network, so it must reach the
+      # backend on the published host port, not at http://backend:8000.
+      VITE_API_URL: ${VITE_API_URL:-http://localhost:8000}
+    ports:
+      - "5173:5173"
+    volumes:
+      - ./frontend:/app
+      # Anonymous volume keeps the image's install from being shadowed by the host's.
+      - /app/node_modules
+
+volumes:
+  pgdata:

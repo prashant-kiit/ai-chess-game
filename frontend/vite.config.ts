@@ -8,4 +8,11 @@ export default defineConfig({
     apply: 'serve',
   },
   plugins: [react()],
+  server: {
+    // Accept connections from outside the container.
+    host: true,
+    port: 5173,
+    // Bind mounts on macOS don't deliver filesystem events, so HMR needs polling.
+    watch: { usePolling: true },
+  },
 })
