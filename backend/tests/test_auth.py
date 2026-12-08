@@ -10,13 +10,32 @@ from datetime import UTC, datetime, timedelta
 
 import jwt
 import pytest
-from httpx import AsyncClient
+from httpx import AsyncClient, Response
 
 from app.config import settings
 from app.security import JWT_ALGORITHM
 from tests.conftest import RegisterUser
 
 PASSWORD = "correct-horse-battery"
+USERNAME = "alice"
+
+
+async def register(
+    client: AsyncClient, username: str = USERNAME, password: str = PASSWORD
+) -> Response:
+    return await client.post(
+        "/api/auth/register", json={"username": username, "password": password}
+    )
+
+
+async def log_in(
+    client: AsyncClient, username: str = USERNAME, password: str = PASSWORD
+) -> Response:
+    return await client.post("/api/auth/login", json={"username": username, "password": password})
+
+
+def bearer(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
 
 
 def forge_token(claims: dict[str, object], secret: str = settings.jwt_secret) -> str:
@@ -24,46 +43,38 @@ def forge_token(claims: dict[str, object], secret: str = settings.jwt_secret) ->
     return jwt.encode(claims, secret, algorithm=JWT_ALGORITHM)
 
 
-async def test_a_registered_user_can_read_their_own_account(client: AsyncClient) -> None:
-    registered = await client.post(
-        "/api/auth/register", json={"username": "alice", "password": PASSWORD}
-    )
+async def test_registering_yields_a_token_that_identifies_the_new_user(
+    client: AsyncClient,
+) -> None:
+    registered = await register(client)
     assert registered.status_code == 201
 
-    token = registered.json()["access_token"]
-    me = await client.get("/api/me", headers={"Authorization": f"Bearer {token}"})
+    me = await client.get("/api/me", headers=bearer(registered.json()["access_token"]))
 
     assert me.status_code == 200
-    assert me.json()["username"] == "alice"
+    assert me.json()["username"] == USERNAME
 
 
-async def test_a_registered_user_can_log_in_again(client: AsyncClient) -> None:
-    await client.post("/api/auth/register", json={"username": "alice", "password": PASSWORD})
+async def test_a_registered_user_can_authenticate_again(client: AsyncClient) -> None:
+    await register(client)
 
-    logged_in = await client.post(
-        "/api/auth/login", json={"username": "alice", "password": PASSWORD}
-    )
-    assert logged_in.status_code == 200
+    reply = await log_in(client)
+    assert reply.status_code == 200
 
-    token = logged_in.json()["access_token"]
-    me = await client.get("/api/me", headers={"Authorization": f"Bearer {token}"})
+    me = await client.get("/api/me", headers=bearer(reply.json()["access_token"]))
 
     assert me.status_code == 200
-    assert me.json()["username"] == "alice"
+    assert me.json()["username"] == USERNAME
 
 
 async def test_an_unknown_username_and_a_wrong_password_fail_identically(
     client: AsyncClient,
 ) -> None:
     """Telling the two apart would tell an attacker which usernames exist."""
-    await client.post("/api/auth/register", json={"username": "alice", "password": PASSWORD})
+    await register(client)
 
-    unknown = await client.post(
-        "/api/auth/login", json={"username": "nobody", "password": PASSWORD}
-    )
-    wrong_password = await client.post(
-        "/api/auth/login", json={"username": "alice", "password": "not-the-password"}
-    )
+    unknown = await log_in(client, username="nobody")
+    wrong_password = await log_in(client, password="not-the-password")
 
     assert unknown.status_code == 401
     assert wrong_password.status_code == 401
@@ -71,25 +82,20 @@ async def test_an_unknown_username_and_a_wrong_password_fail_identically(
 
 
 async def test_usernames_differing_only_in_case_collide(client: AsyncClient) -> None:
-    first = await client.post(
-        "/api/auth/register", json={"username": "alice", "password": PASSWORD}
-    )
+    first = await register(client, username="alice")
     assert first.status_code == 201
 
-    second = await client.post(
-        "/api/auth/register", json={"username": "ALICE", "password": PASSWORD}
-    )
+    second = await register(client, username="ALICE")
+
     assert second.status_code == 409
 
 
-async def test_login_is_case_insensitive_in_the_username(client: AsyncClient) -> None:
-    await client.post("/api/auth/register", json={"username": "alice", "password": PASSWORD})
+async def test_authenticating_is_case_insensitive_in_the_username(client: AsyncClient) -> None:
+    await register(client, username="alice")
 
-    logged_in = await client.post(
-        "/api/auth/login", json={"username": "ALICE", "password": PASSWORD}
-    )
+    reply = await log_in(client, username="ALICE")
 
-    assert logged_in.status_code == 200
+    assert reply.status_code == 200
 
 
 @pytest.mark.parametrize(
@@ -100,40 +106,33 @@ async def test_login_is_case_insensitive_in_the_username(client: AsyncClient) ->
         ("alice bell", "a space"),
         ("alice!", "punctuation outside _ and -"),
         ("", "empty"),
+        ("alice\n", "a trailing newline, which `$` would have let through"),
     ],
 )
 async def test_registration_refuses_a_bad_username(
     client: AsyncClient, username: str, why: str
 ) -> None:
-    response = await client.post(
-        "/api/auth/register", json={"username": username, "password": PASSWORD}
-    )
+    response = await register(client, username=username)
 
     assert response.status_code == 422, why
 
 
 @pytest.mark.parametrize("username", ["abc", "a" * 20, "Alice_Bell-7"])
 async def test_registration_accepts_a_good_username(client: AsyncClient, username: str) -> None:
-    response = await client.post(
-        "/api/auth/register", json={"username": username, "password": PASSWORD}
-    )
+    response = await register(client, username=username)
 
     assert response.status_code == 201
 
 
 async def test_registration_refuses_a_short_password(client: AsyncClient) -> None:
-    response = await client.post(
-        "/api/auth/register", json={"username": "alice", "password": "7 chars"}
-    )
+    response = await register(client, password="7 chars")
 
     assert response.status_code == 422
 
 
 async def test_registration_refuses_a_password_over_72_bytes(client: AsyncClient) -> None:
     """bcrypt reads only the first 72 bytes, so a longer one must not be accepted."""
-    response = await client.post(
-        "/api/auth/register", json={"username": "alice", "password": "a" * 73}
-    )
+    response = await register(client, password="a" * 73)
 
     assert response.status_code == 422
 
@@ -142,11 +141,20 @@ async def test_registration_refuses_a_password_over_72_bytes_once_encoded(
     client: AsyncClient,
 ) -> None:
     """36 two-byte characters are 36 characters but 72 bytes; 37 are over."""
-    response = await client.post(
-        "/api/auth/register", json={"username": "alice", "password": "é" * 37}
-    )
+    response = await register(client, password="é" * 37)
 
     assert response.status_code == 422
+
+
+async def test_authenticating_refuses_an_over_long_password_rather_than_failing(
+    client: AsyncClient,
+) -> None:
+    """No User can have one, so it is a wrong password and not a server error."""
+    await register(client)
+
+    response = await log_in(client, password="a" * 200)
+
+    assert response.status_code == 401
 
 
 async def test_me_needs_a_token(client: AsyncClient) -> None:
@@ -156,29 +164,37 @@ async def test_me_needs_a_token(client: AsyncClient) -> None:
 
 
 async def test_me_refuses_an_expired_token(client: AsyncClient) -> None:
-    registered = await client.post(
-        "/api/auth/register", json={"username": "alice", "password": PASSWORD}
-    )
+    registered = await register(client)
     user_id = jwt.decode(
         registered.json()["access_token"], settings.jwt_secret, algorithms=[JWT_ALGORITHM]
     )["sub"]
     expired = datetime.now(UTC) - timedelta(minutes=1)
     token = forge_token({"sub": user_id, "iat": expired - timedelta(hours=24), "exp": expired})
 
-    response = await client.get("/api/me", headers={"Authorization": f"Bearer {token}"})
+    response = await client.get("/api/me", headers=bearer(token))
+
+    assert response.status_code == 401
+
+
+async def test_me_refuses_a_token_that_never_expires(client: AsyncClient) -> None:
+    """A token with no `exp` must be refused, or the 24 hour limit is advisory."""
+    registered = await register(client)
+    user_id = jwt.decode(
+        registered.json()["access_token"], settings.jwt_secret, algorithms=[JWT_ALGORITHM]
+    )["sub"]
+    token = forge_token({"sub": user_id})
+
+    response = await client.get("/api/me", headers=bearer(token))
 
     assert response.status_code == 401
 
 
 async def test_me_refuses_a_tampered_token(client: AsyncClient) -> None:
-    registered = await client.post(
-        "/api/auth/register", json={"username": "alice", "password": PASSWORD}
-    )
-    token = registered.json()["access_token"]
+    token = (await register(client)).json()["access_token"]
     head, payload, signature = token.split(".")
     tampered = f"{head}.{payload}.{'x' * len(signature)}"
 
-    response = await client.get("/api/me", headers={"Authorization": f"Bearer {tampered}"})
+    response = await client.get("/api/me", headers=bearer(tampered))
 
     assert response.status_code == 401
 
@@ -191,48 +207,35 @@ async def test_me_refuses_a_tampered_token(client: AsyncClient) -> None:
     ],
 )
 async def test_me_refuses_a_malformed_token(client: AsyncClient, token: str, why: str) -> None:
-    response = await client.get("/api/me", headers={"Authorization": f"Bearer {token}"})
+    response = await client.get("/api/me", headers=bearer(token))
 
     assert response.status_code == 401, why
 
 
-async def test_login_refuses_an_over_long_password_rather_than_failing(
-    client: AsyncClient,
-) -> None:
-    """No User can have one, so it is a wrong password and not a server error."""
-    await client.post("/api/auth/register", json={"username": "alice", "password": PASSWORD})
-
-    response = await client.post(
-        "/api/auth/login", json={"username": "alice", "password": "a" * 200}
+async def test_me_refuses_a_token_signed_with_another_secret(client: AsyncClient) -> None:
+    token = forge_token(
+        {"sub": str(uuid.uuid4()), "exp": datetime.now(UTC) + timedelta(hours=1)},
+        secret="not-the-servers-secret-but-long-enough",
     )
 
-    assert response.status_code == 401
-
-
-async def test_me_refuses_a_token_signed_with_another_secret(client: AsyncClient) -> None:
-    token = forge_token({"sub": str(uuid.uuid4())}, secret="not-the-servers-secret-but-long-enough")
-
-    response = await client.get("/api/me", headers={"Authorization": f"Bearer {token}"})
+    response = await client.get("/api/me", headers=bearer(token))
 
     assert response.status_code == 401
 
 
 async def test_me_refuses_a_well_signed_token_for_no_such_user(client: AsyncClient) -> None:
     """A valid signature is not enough — the User has to still exist."""
-    token = forge_token({"sub": str(uuid.uuid4())})
+    token = forge_token({"sub": str(uuid.uuid4()), "exp": datetime.now(UTC) + timedelta(hours=1)})
 
-    response = await client.get("/api/me", headers={"Authorization": f"Bearer {token}"})
+    response = await client.get("/api/me", headers=bearer(token))
 
     assert response.status_code == 401
 
 
 async def test_me_never_returns_the_password_hash(client: AsyncClient) -> None:
-    registered = await client.post(
-        "/api/auth/register", json={"username": "alice", "password": PASSWORD}
-    )
-    token = registered.json()["access_token"]
+    token = (await register(client)).json()["access_token"]
 
-    response = await client.get("/api/me", headers={"Authorization": f"Bearer {token}"})
+    response = await client.get("/api/me", headers=bearer(token))
 
     assert response.status_code == 200
     assert "password_hash" not in response.text

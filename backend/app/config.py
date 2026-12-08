@@ -1,4 +1,9 @@
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# RFC 7518 §3.2 sets this floor for HS256, and PyJWT warns below it. Enforced
+# rather than merely recommended: a short signing key forges every token.
+JWT_SECRET_MIN_LENGTH = 32
 
 
 class Settings(BaseSettings):
@@ -11,7 +16,10 @@ class Settings(BaseSettings):
     port: int = 8000
     cors_origins: list[str] = ["http://localhost:5173"]
     database_url: str = "postgresql+asyncpg://chess:chess@localhost:5432/chess"
-    jwt_secret: str = "dev-secret-change-me-at-least-32-bytes"
+    jwt_secret: str = Field(
+        default="dev-only-insecure-secret-replace-me-in-production",
+        min_length=JWT_SECRET_MIN_LENGTH,
+    )
 
 
 settings = Settings()

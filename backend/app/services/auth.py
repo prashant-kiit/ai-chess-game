@@ -11,7 +11,9 @@ from app.models.user import USERNAME_MAX_LENGTH
 from app.security import MAX_PASSWORD_BYTES, hash_password, verify_password
 
 USERNAME_MIN_LENGTH = 3
-USERNAME_PATTERN = re.compile(rf"^[a-zA-Z0-9_-]{{{USERNAME_MIN_LENGTH},{USERNAME_MAX_LENGTH}}}$")
+# Matched with `fullmatch`, never `match`: `$` also matches before a trailing
+# newline, which would let "alice\n" past as a second, identical-looking User.
+USERNAME_PATTERN = re.compile(rf"[a-zA-Z0-9_-]{{{USERNAME_MIN_LENGTH},{USERNAME_MAX_LENGTH}}}")
 
 PASSWORD_MIN_LENGTH = 8
 
@@ -67,7 +69,7 @@ async def authenticate(session: AsyncSession, username: str, password: str) -> U
 
 
 def _check_username(username: str) -> None:
-    if not USERNAME_PATTERN.match(username):
+    if not USERNAME_PATTERN.fullmatch(username):
         raise InvalidRegistration(
             f"Username must be {USERNAME_MIN_LENGTH}–{USERNAME_MAX_LENGTH} characters "
             "of letters, digits, underscores or hyphens"

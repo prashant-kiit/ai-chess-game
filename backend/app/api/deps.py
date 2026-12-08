@@ -14,21 +14,27 @@ from app.security import InvalidToken, decode_access_token
 # 401 as a bad one, rather than HTTPBearer's 403.
 bearer_scheme = HTTPBearer(auto_error=False)
 
-UNAUTHENTICATED = HTTPException(
-    status_code=status.HTTP_401_UNAUTHORIZED,
-    detail="Not authenticated",
-    headers={"WWW-Authenticate": "Bearer"},
-)
-
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
+
+
+def _unauthenticated() -> HTTPException:
+    """A fresh 401 per failure.
+
+    A module-level instance would be shared between requests, and `raise … from`
+    writes `__cause__` and `__traceback__` onto whatever it is given.
+    """
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Not authenticated",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
 
 
 async def user_from_token(session: AsyncSession, token: str) -> User:
     """The User a bearer token names. Raises `InvalidToken` on any failure.
 
-    Separate from `current_user` because the WebSocket handshake (issue 05)
-    receives its token in a frame, not a header, and answers failure with a
-    close code rather than a response.
+    Plain coroutine rather than a dependency, so issue 05 can call it from the
+    WebSocket handshake, where the token arrives in a frame and not a header.
     """
     user = await session.get(User, decode_access_token(token))
     if user is None:
@@ -42,11 +48,11 @@ async def current_user(
 ) -> User:
     """The User behind the `Authorization: Bearer` header, or 401."""
     if credentials is None:
-        raise UNAUTHENTICATED
+        raise _unauthenticated()
     try:
         return await user_from_token(session, credentials.credentials)
     except InvalidToken as exc:
-        raise UNAUTHENTICATED from exc
+        raise _unauthenticated() from exc
 
 
 CurrentUser = Annotated[User, Depends(current_user)]

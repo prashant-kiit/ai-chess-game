@@ -31,6 +31,12 @@ class InvalidToken(Exception):
     """
 
 
+# A token is only as good as the claims it is required to carry. Without this,
+# a token minted without `exp` would never expire, and the 24 hours above would
+# be a property of how tokens are written rather than of how they are accepted.
+REQUIRED_CLAIMS = ["exp", "sub"]
+
+
 def hash_password(password: str) -> str:
     """Hash a password for storage. Raises `ValueError` past 72 bytes."""
     secret = _password_bytes(password)
@@ -60,13 +66,24 @@ def create_access_token(user_id: uuid.UUID) -> str:
 def decode_access_token(token: str) -> uuid.UUID:
     """The User id a token carries. Raises `InvalidToken` on any failure."""
     try:
-        claims = jwt.decode(token, settings.jwt_secret, algorithms=[JWT_ALGORITHM])
+        claims = jwt.decode(
+            token,
+            settings.jwt_secret,
+            algorithms=[JWT_ALGORITHM],
+            options={"require": REQUIRED_CLAIMS},
+        )
         return uuid.UUID(claims["sub"])
     except (jwt.InvalidTokenError, KeyError, TypeError, ValueError) as exc:
         raise InvalidToken(str(exc)) from exc
 
 
 def _password_bytes(password: str) -> bytes:
+    """The guard of last resort.
+
+    `services.auth` checks the same length first, to answer the user with a 422
+    rather than a 500. This one stays so that a future caller which forgets to
+    cannot quietly store a password whose tail bcrypt ignored.
+    """
     secret = password.encode()
     if len(secret) > MAX_PASSWORD_BYTES:
         raise ValueError(f"password cannot be longer than {MAX_PASSWORD_BYTES} bytes")
