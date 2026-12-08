@@ -24,8 +24,12 @@ Everywhere else the glossary term is the name: `status` holds a **Status**, `ply
 A person with an account, identified by a unique username. A User exists whether or not they are **Online**.
 _Avoid_: Account, member, profile, player
 
+**Authenticated**:
+The state of a **User** who has proved their identity to the server and holds a valid credential saying so. Independent of **Online**: being Authenticated says who a User is, never whether they can be reached.
+_Avoid_: Logged in, signed in, has a session, authorised
+
 **Online**:
-The state of a **User** holding a live authenticated connection to the server. A User with valid credentials but no live connection is not Online.
+The state of a **User** holding a live connection to the server over which they are **Authenticated**. An Authenticated User with no live connection is not Online.
 _Avoid_: Logged in, signed in, active, available
 
 ### Invites
