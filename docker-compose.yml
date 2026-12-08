@@ -25,7 +25,7 @@ services:
     environment:
       APP_DEBUG: "true"
       APP_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-chess}:${POSTGRES_PASSWORD:-chess}@db:5432/chess
-      APP_JWT_SECRET: ${APP_JWT_SECRET:-dev-secret-change-me}
+      APP_JWT_SECRET: ${APP_JWT_SECRET:-dev-secret-change-me-at-least-32-bytes}
       APP_CORS_ORIGINS: '["http://localhost:5173"]'
     ports:
       - "8000:8000"

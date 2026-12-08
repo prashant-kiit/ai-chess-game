@@ -14,6 +14,10 @@ dependencies = [
     "sqlalchemy[asyncio]>=2.1",
     "asyncpg>=0.32",
     "alembic>=1.20",
+    # bcrypt and PyJWT directly, not passlib: passlib earns its keep when you
+    # migrate between hash schemes, and there is one scheme here.
+    "bcrypt>=5.1",
+    "pyjwt>=2.15",
 ]
 
 [project.optional-dependencies]

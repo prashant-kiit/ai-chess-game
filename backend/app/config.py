@@ -11,7 +11,7 @@ class Settings(BaseSettings):
     port: int = 8000
     cors_origins: list[str] = ["http://localhost:5173"]
     database_url: str = "postgresql+asyncpg://chess:chess@localhost:5432/chess"
-    jwt_secret: str = "dev-secret-change-me"
+    jwt_secret: str = "dev-secret-change-me-at-least-32-bytes"
 
 
 settings = Settings()
