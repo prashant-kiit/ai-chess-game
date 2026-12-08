@@ -2,6 +2,20 @@
 
 Two people, each with an account, play a single game of chess against each other in real time. One invites the other; both see the same board.
 
+## Naming
+
+One name per concept, everywhere: prose, types, database columns, API fields, WebSocket message types and UI copy. The term in this file is that name, and the _Avoid_ lines are not stylistic preferences — they are names that must not appear.
+
+**Encodings are named after the notation, not the concept.** A column holding a serialised value is named for the format it is serialised in, because the format is the thing that varies:
+
+| Column | Holds | Why not the concept name |
+| --- | --- | --- |
+| `games.fen`, `moves.fen_after` | a **Position** | FEN is one of several ways to write a Position down |
+| `moves.uci` | a **Move**, as the client sent it | UCI and SAN are two encodings of the same Move |
+| `moves.san` | the same **Move**, for display | |
+
+Everywhere else the glossary term is the name: `status` holds a **Status**, `ply` a **Ply**, `result` a **Result**, `termination` a **Termination**. Prose always says **Position** and **Move** — never "the FEN" or "the UCI".
+
 ## Language
 
 ### Accounts
@@ -49,6 +63,18 @@ _Avoid_: Withdrawn, revoked, expired, abandoned
 **Game**:
 One contest of chess between exactly two **Players**, brought into being by an **Accepted** **Invite** and ending in a **Result**.
 _Avoid_: Match, session, room, board
+
+**Status**:
+Which phase of its life a **Game** or an **Invite** is in. A Game is **In Progress** or **Finished**; an Invite is **Pending**, **Accepted**, **Rejected** or **Cancelled**. Status says where a thing is, never how it got there — that is a **Termination**.
+_Avoid_: State, phase, stage, condition
+
+**In Progress**:
+A **Game** that has begun and not yet ended. Exactly one **Player** holds the **Turn**. At most one Game per **User** is In Progress, and a **Player** going offline does not change it.
+_Avoid_: Active, live, ongoing, open, current
+
+**Finished**:
+A **Game** that has ended in a **Result** by a **Termination**. No further **Moves** are accepted and the board freezes.
+_Avoid_: Over, complete, done, closed, archived
 
 **Player**:
 A **User**'s role within one **Game**, carrying a **Colour**. The same User is a different Player in every Game they play.

@@ -11,12 +11,17 @@ dependencies = [
     "fastapi>=0.120",
     "uvicorn[standard]>=0.40",
     "pydantic-settings>=2.12",
+    "sqlalchemy[asyncio]>=2.1",
+    "asyncpg>=0.32",
+    "alembic>=1.20",
 ]
 
 [project.optional-dependencies]
 dev = [
     "httpx>=0.28",
+    "httpx-ws>=0.7",
     "pytest>=9.0",
+    "pytest-asyncio>=1.3",
     "ruff>=0.14",
 ]
 
@@ -31,3 +36,8 @@ select = ["E", "F", "I", "UP", "B"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# One event loop for the whole run: the engine and its asyncpg connections are
+# session-scoped, and a connection cannot be used from a different loop.
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"

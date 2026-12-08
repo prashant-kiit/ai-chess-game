@@ -18,9 +18,10 @@ services:
 
   backend:
     build: ./backend
+    # Alembic owns the schema, so migrate before serving — never create_all.
     # --workers must stay unset: one worker only.
     # See docs/adr/0005-in-process-connection-registry-caps-one-worker.md
-    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
     environment:
       APP_DEBUG: "true"
       APP_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-chess}:${POSTGRES_PASSWORD:-chess}@db:5432/chess
