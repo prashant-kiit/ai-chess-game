@@ -6,6 +6,7 @@ import { loginRules } from "../validation";
 
 export function Login() {
   const login = useAuthStore((state) => state.login);
+  const disowned = useAuthStore((state) => state.disowned);
 
   return (
     <CredentialsForm
@@ -15,6 +16,10 @@ export function Login() {
       rules={loginRules}
       submit={login}
       messageFor={unauthorized}
+      // Nothing the User did put them back here, so say so. Without this the
+      // server dropping a credential mid-visit is indistinguishable from
+      // having logged out on purpose.
+      notice={disowned ? "The server no longer accepts your credential." : undefined}
       footer={<>No account yet? <Link to="/signup">Sign up</Link></>}
     />
   );

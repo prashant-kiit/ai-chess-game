@@ -53,13 +53,28 @@ export type Handler<T extends ServerType> = (data: ServerMessages[T], ref: strin
  */
 export type Connectivity = "closed" | "connecting" | "open";
 
-/** Told the new connectivity, and the close code when one closed us.
+/** Why the socket will not be coming back, on the close that gave up for good.
  *
- * The code is how a terminal close becomes visible to the app: a `4401` means
- * the token was refused and the User has to log in again, and without this the
- * client would simply stop trying in silence.
+ * `unauthenticated` — the server would not take our token. No retry changes
+ * that, so the app has to stop claiming to be Authenticated and say why.
+ * `displaced` — another socket for this User took the connection over.
+ *
+ * Named reasons rather than the raw close code: the numbers belong to this
+ * module, and a caller comparing against `4401` would be reimplementing the
+ * decision this module has already made.
  */
-export type ConnectivityHandler = (connectivity: Connectivity, code: number | null) => void;
+export type CloseReason = "unauthenticated" | "displaced";
+
+/** Told the new connectivity, and why, when a close was the end of the line.
+ *
+ * The reason is how a terminal close becomes visible to the app: without it
+ * the client would simply stop trying in silence, leaving a screen that looks
+ * merely quiet.
+ */
+export type ConnectivityHandler = (
+  connectivity: Connectivity,
+  closed: CloseReason | null,
+) => void;
 
 /** Unsubscribes the handler it came from. Safe to call twice. */
 export type Unsubscribe = () => void;
@@ -76,13 +91,16 @@ const CLOSE_UNAUTHENTICATED = 4401;
 /** Another socket for this User took the connection over. */
 const CLOSE_DISPLACED = 4409;
 
-/** Close codes that mean "do not come back".
+/** Close codes that mean "do not come back", and what to call each one.
  *
  * Retrying a `4401` spins until the User logs in again. Retrying a `4409`
  * starts a displacement war between two tabs that neither ever wins — each
  * reconnect evicts the other, forever.
  */
-const FINAL_CLOSE_CODES = new Set([CLOSE_UNAUTHENTICATED, CLOSE_DISPLACED]);
+const FINAL_CLOSE_REASONS = new Map<number, CloseReason>([
+  [CLOSE_UNAUTHENTICATED, "unauthenticated"],
+  [CLOSE_DISPLACED, "displaced"],
+]);
 
 /** How long a connection gets to open *and* be acknowledged before we retry.
  *
@@ -263,9 +281,11 @@ class ChessSocket {
   #closed(code: number | null): void {
     this.#socket = null;
     this.#clearDeadline();
-    if (!this.#wanted || (code !== null && FINAL_CLOSE_CODES.has(code))) {
+
+    const reason = code === null ? undefined : FINAL_CLOSE_REASONS.get(code);
+    if (!this.#wanted || reason !== undefined) {
       this.#wanted = false;
-      this.#setConnectivity("closed", code);
+      this.#setConnectivity("closed", reason ?? null);
       return;
     }
 
@@ -273,16 +293,18 @@ class ChessSocket {
     // delay is one less thing to explain when a reconnect looks slow.
     const delay = Math.min(RECONNECT_CAP_MS, RECONNECT_BASE_MS * 2 ** this.#attempts);
     this.#attempts += 1;
-    this.#setConnectivity("closed", code);
+    // No reason: this close is not the end of the line, a retry is already
+    // scheduled, and the app has nothing to decide.
+    this.#setConnectivity("closed", null);
     this.#retry = setTimeout(() => {
       this.#retry = null;
       if (this.#wanted) this.#open();
     }, delay);
   }
 
-  #setConnectivity(connectivity: Connectivity, code: number | null): void {
+  #setConnectivity(connectivity: Connectivity, closed: CloseReason | null): void {
     this.#connectivity = connectivity;
-    for (const handler of [...this.#connectivityHandlers]) handler(connectivity, code);
+    for (const handler of [...this.#connectivityHandlers]) handler(connectivity, closed);
   }
 }
 

@@ -42,6 +42,20 @@
   color: var(--text-muted);
 }
 
+/* Says this tab is no longer live. Informative, not an error the User caused,
+   so it is not in --danger. */
+.shell-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap);
+  padding: 0.625rem 1.25rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-raised);
+  color: var(--text-muted);
+  font-size: 0.875rem;
+}
+
 .shell-main {
   flex: 1;
   padding: 1.5rem 1.25rem;
@@ -75,6 +89,18 @@
 .auth-error {
   margin: 0;
   color: var(--danger);
+  font-size: 0.875rem;
+}
+
+/* Why you are looking at this form. Informative, not a failure you caused, so
+   it is not in --danger. */
+.auth-notice {
+  margin: 0;
+  padding: 0.5rem 0.625rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text-muted);
   font-size: 0.875rem;
 }
 
@@ -120,6 +146,44 @@
   margin: 0;
   color: var(--danger);
   font-size: 0.8125rem;
+}
+
+/* Lobby */
+
+.lobby {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  max-width: 32rem;
+}
+
+.lobby-empty {
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.lobby-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lobby-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap);
+  padding: 0.625rem 0.875rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+}
+
+.lobby-username {
+  font-weight: 600;
 }
 
 /* Misc */

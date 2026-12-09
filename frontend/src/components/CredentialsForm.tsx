@@ -26,6 +26,9 @@ type Props = {
   submit: (username: string, password: string) => Promise<void>;
   /** Reword a status the screen has better words for, e.g. 409 on signup. */
   messageFor: (error: ApiError) => ServerMessage | undefined;
+  /** Why the User is looking at this form, when something other than their own
+   *  choice put them here. Standing text, not a reaction to a submit. */
+  notice?: ReactNode;
   footer: ReactNode;
 };
 
@@ -36,6 +39,7 @@ export function CredentialsForm({
   rules,
   submit,
   messageFor,
+  notice,
   footer,
 }: Props) {
   const [username, setUsername] = useState("");
@@ -85,6 +89,12 @@ export function CredentialsForm({
     <div className="auth-page">
       <form className="auth-card" onSubmit={handleSubmit} noValidate>
         <h1 className="auth-heading">{heading}</h1>
+
+        {notice !== undefined && (
+          <p className="auth-notice" role="status">
+            {notice}
+          </p>
+        )}
 
         <TextField
           id="username"
