@@ -14,7 +14,7 @@ import uuid
 
 from app.models import Invite
 from app.services import invites
-from app.ws import protocol
+from app.ws import protocol, refusals
 from app.ws.connection import Connection, Handler
 from app.ws.registry import registry
 
@@ -36,15 +36,9 @@ REFUSAL_CODES: dict[type[invites.InviteRefused], str] = {
 def refusal(exc: invites.InviteRefused, ref: str | None) -> protocol.Error:
     """The `error` frame that names why an `invite:*` frame was refused.
 
-    A refusal nobody gave a code to still reaches the client: this runs inside
-    `_dispatch`'s `except`, where a `KeyError` would take the socket with it,
-    and the exception's message was written for the client either way.
+    No FEN: an Invite is not a Game, so there is no Position to resync to.
     """
-    code = REFUSAL_CODES.get(type(exc))
-    if code is None:
-        logger.error("no error code for %s; add one to REFUSAL_CODES", type(exc).__name__)
-        code = protocol.INTERNAL_ERROR
-    return protocol.error(code, str(exc), ref)
+    return protocol.error(refusals.code_for(REFUSAL_CODES, exc), str(exc), ref)
 
 
 def _is_online(user_id: uuid.UUID) -> bool:

@@ -23,7 +23,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
-from app.models import InviteStatus
+from app.models import Colour, GameResult, GameStatus, InviteStatus, Termination
 
 # Close codes, in the 4000-4999 range reserved for the application.
 WS_UNAUTHENTICATED = 4401
@@ -43,6 +43,15 @@ DUPLICATE_INVITE = "duplicate_invite"
 GAME_IN_PROGRESS = "game_in_progress"
 INVITE_NOT_FOUND = "invite_not_found"
 INVITE_NOT_PENDING = "invite_not_pending"
+
+# Why a `game:*` frame was refused. Each of these arrives with the server's
+# authoritative FEN on the same `error`, because the client painted the Move
+# before sending it (ADR-0002) and has to know what to revert to.
+GAME_NOT_FOUND = "game_not_found"
+GAME_FINISHED = "game_finished"
+STALE_PLY = "stale_ply"
+NOT_YOUR_TURN = "not_your_turn"
+ILLEGAL_MOVE = "illegal_move"
 
 
 class Envelope(BaseModel):
@@ -123,13 +132,51 @@ class InviteCancelMessage(BaseModel):
     ref: str | None = None
 
 
+class GameMoveData(BaseModel):
+    """The Move a Player is submitting, and the Ply they believe they are writing.
+
+    There is no FEN here, deliberately and permanently: the server derives the
+    Position from its own log and the client's view of it is never an input —
+    ADR-0002. `ply` is the optimistic concurrency token from ADR-0003.
+    """
+
+    game_id: uuid.UUID
+    # Counted from one, so the first Move of a Game is Ply 1. Deliberately
+    # unbounded: a Ply the Game is not waiting for is a `stale_ply`, and that
+    # refusal carries the server's FEN. Rejecting nought here as `invalid_data`
+    # would answer the same mistake with a code the client cannot resync from.
+    ply: int
+    # UCI, five characters when the Move is a promotion: `e7e8q`.
+    uci: str = Field(min_length=4, max_length=5)
+
+
+class GameMoveMessage(BaseModel):
+    type: Literal["game:move"]
+    data: GameMoveData
+    ref: str | None = None
+
+
+class GameIdData(BaseModel):
+    game_id: uuid.UUID
+
+
+class GameResignMessage(BaseModel):
+    """Concede the Game. The only way a Player leaves one early — ADR-0007."""
+
+    type: Literal["game:resign"]
+    data: GameIdData
+    ref: str | None = None
+
+
 ClientMessage = Annotated[
     AuthMessage
     | PingMessage
     | InviteSendMessage
     | InviteAcceptMessage
     | InviteRejectMessage
-    | InviteCancelMessage,
+    | InviteCancelMessage
+    | GameMoveMessage
+    | GameResignMessage,
     Field(discriminator="type"),
 ]
 
@@ -185,9 +232,65 @@ class ResolvedInvite(BaseModel):
     game_id: uuid.UUID | None = None
 
 
+class GameStateData(BaseModel):
+    """A whole Game as one of its two Players sees it.
+
+    Assembled per Player rather than per Game: `colour` and `opponent` are
+    relative to whoever is being told, which is what lets one shape serve a
+    reconnecting Player and `GET /api/games/active` alike.
+
+    `status`, `result` and `termination` are here because the protocol lists
+    them, but a Player is only ever sent this for a Game In Progress, so in
+    practice `result` and `termination` arrive null and a Game's ending reaches
+    the client on `game:ended`.
+    """
+
+    game_id: uuid.UUID
+    # The Position the server holds — the only one that counts (ADR-0002).
+    fen: str
+    # How many Moves are in the log. The next Move is this plus one.
+    ply: int
+    # Which side *you* are, so the board knows which way round to sit.
+    colour: Colour
+    status: GameStatus
+    result: GameResult | None = None
+    termination: Termination | None = None
+    opponent: User
+    # Whether the Opponent has a live connection right now. A Game waits for a
+    # Player who has gone (ADR-0007), so this drives a banner and nothing else.
+    opponent_online: bool
+
+
+class GameMoveOut(BaseModel):
+    """One Ply, as it landed. Sent to both Players — the same `data` to each."""
+
+    game_id: uuid.UUID
+    ply: int
+    uci: str
+    san: str
+    # The Position after the Move, so a client can resync without replaying.
+    fen: str
+
+
+class GameEndedData(BaseModel):
+    """How a Game finished. The board freezes — GLOSSARY.md, *Finished*."""
+
+    game_id: uuid.UUID
+    result: GameResult
+    termination: Termination
+    # The final Position. Carried here too because a Resignation appends no
+    # Move, so `game:ended` can be the only frame that announces it.
+    fen: str
+
+
 class ErrorData(BaseModel):
     code: str
     message: str
+    # The server's authoritative Position, on a refusal that has one. The
+    # client painted its Move before sending it, so a refusal has to say what
+    # to revert to — `spec.md`, the Move flow. `None` for every refusal that is
+    # not about a Game.
+    fen: str | None = None
 
 
 class Outbound(BaseModel):
@@ -251,6 +354,46 @@ class InviteCancelled(Outbound):
     data: ResolvedInvite
 
 
+class GameState(Outbound):
+    """The full snapshot a (re)connecting Player is given, unprompted.
+
+    Pushed by the server, never asked for: a Player who reconnects mid-Game has
+    to be resynced from the log whether or not they know they fell behind
+    (ADR-0007).
+    """
+
+    type: Literal["game:state"] = "game:state"
+    data: GameStateData
+
+
+class GameMove(Outbound):
+    """A Move that landed. Both Players get it; only the mover's carries a `ref`."""
+
+    type: Literal["game:move"] = "game:move"
+    data: GameMoveOut
+
+
+class GameEnded(Outbound):
+    """The Game is over. Follows the `game:move` that ended it, if a Move did."""
+
+    type: Literal["game:ended"] = "game:ended"
+    data: GameEndedData
+
+
+class OpponentOnline(Outbound):
+    """Your Opponent has a live connection again. Their Game never stopped."""
+
+    type: Literal["opponent:online"] = "opponent:online"
+    data: User
+
+
+class OpponentOffline(Outbound):
+    """Your Opponent has gone. A banner, not a win — ADR-0007."""
+
+    type: Literal["opponent:offline"] = "opponent:offline"
+    data: User
+
+
 class Pong(Outbound):
     type: Literal["pong"] = "pong"
     data: NoData = NoData()
@@ -272,11 +415,16 @@ ServerMessage = (
     | InviteReceived
     | InviteResolved
     | InviteCancelled
+    | GameState
+    | GameMove
+    | GameEnded
+    | OpponentOnline
+    | OpponentOffline
     | Pong
     | Error
 )
 
 
-def error(code: str, message: str, ref: str | None = None) -> Error:
+def error(code: str, message: str, ref: str | None = None, fen: str | None = None) -> Error:
     """An `error` frame carrying the `ref` of the frame that caused it."""
-    return Error(data=ErrorData(code=code, message=message), ref=ref)
+    return Error(data=ErrorData(code=code, message=message, fen=fen), ref=ref)

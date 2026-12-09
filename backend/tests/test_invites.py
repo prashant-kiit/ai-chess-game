@@ -7,98 +7,18 @@ querying `invites` or `games` — if a Game was created, the protocol says so.
 """
 
 import uuid
-from collections.abc import AsyncIterator
-from contextlib import AsyncExitStack, asynccontextmanager
-from dataclasses import dataclass
 from typing import Any
 
 import pytest
 from httpx import AsyncClient
-from httpx_ws import AsyncWebSocketSession
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models import INITIAL_FEN, Game, GameStatus
-from tests.conftest import AuthedUser, RegisterUser, WsConnect
-
-# Long enough that a slow machine does not fail, short enough that a frame that
-# is never coming fails the test instead of hanging the run.
-RECEIVE_TIMEOUT = 2.0
-
-# Nothing arriving is a positive assertion in several tests below, and it costs
-# this long every time, so it is kept short.
-SILENCE_TIMEOUT = 0.2
+from tests.conftest import AuthedUser, OnlineUser, RegisterUser, WsConnect, online
 
 
-@dataclass
-class Side:
-    """One User and the socket they are Online on."""
-
-    user: AuthedUser
-    ws: AsyncWebSocketSession
-
-    async def send(self, type_: str, ref: str | None = None, **data: Any) -> None:
-        await self.ws.send_json({"type": type_, "data": data, "ref": ref})
-
-    async def next_frame(self) -> dict[str, Any]:
-        """The next frame that is not about presence.
-
-        `presence:list` trails every connection and `presence:joined` /
-        `presence:left` land whenever another test User comes or goes. None of
-        that is what these tests are about, and issue 05 already covers it.
-        """
-        while True:
-            frame: dict[str, Any] = await self.ws.receive_json(timeout=RECEIVE_TIMEOUT)
-            if not frame["type"].startswith("presence:"):
-                return frame
-
-    async def expect(self, type_: str) -> dict[str, Any]:
-        """The next non-presence frame, which must be a `type_`."""
-        frame = await self.next_frame()
-        assert frame["type"] == type_, f"expected {type_}, got {frame}"
-        return frame
-
-    async def expect_error(self, code: str, ref: str | None = None) -> dict[str, Any]:
-        frame = await self.expect("error")
-        assert frame["data"]["code"] == code, f"expected {code}, got {frame}"
-        if ref is not None:
-            assert frame["ref"] == ref
-        return frame
-
-    async def expect_silence(self) -> None:
-        """No `invite:*` frame is coming for this User.
-
-        Presence is skipped here as everywhere else: another test User
-        arriving or leaving is not what any of these tests is about.
-        """
-        while True:
-            try:
-                frame = await self.ws.receive_json(timeout=SILENCE_TIMEOUT)
-            except TimeoutError:
-                return
-            assert frame["type"].startswith("presence:"), f"expected no frame, got {frame}"
-
-
-@asynccontextmanager
-async def online(
-    register_user: RegisterUser, ws_connect: WsConnect, count: int = 2
-) -> AsyncIterator[list[Side]]:
-    """`count` fresh Users, each registered and Online on a socket of their own.
-
-    A helper rather than a fixture: `ws_connect` opens anyio cancel scopes, and
-    pytest-asyncio tears an async fixture down in a different task than it set
-    it up in, which those scopes refuse. Entered from the test body, they
-    close in the task that opened them.
-    """
-    async with AsyncExitStack() as sockets:
-        sides = []
-        for _ in range(count):
-            user = await register_user()
-            sides.append(Side(user, await sockets.enter_async_context(ws_connect(user.token))))
-        yield sides
-
-
-async def invite(inviter: Side, invitee: Side) -> str:
+async def invite(inviter: OnlineUser, invitee: OnlineUser) -> str:
     """Send an Invite, consume both sides' frames, and return its id."""
     await inviter.send("invite:send", invitee_id=str(invitee.user.id))
     sent = await inviter.expect("invite:sent")
@@ -108,7 +28,7 @@ async def invite(inviter: Side, invitee: Side) -> str:
     return invite_id
 
 
-async def cancellations(side: Side, count: int) -> set[str]:
+async def cancellations(side: OnlineUser, count: int) -> set[str]:
     """The ids of the next `count` Invites this User is told were cancelled."""
     ids = set()
     for _ in range(count):
@@ -118,22 +38,6 @@ async def cancellations(side: Side, count: int) -> set[str]:
         assert frame["data"]["game_id"] is None
         ids.add(frame["data"]["id"])
     return ids
-
-
-async def collect(side: Side) -> list[dict[str, Any]]:
-    """Every frame still coming to this User, for tests with no fixed order.
-
-    Patient about the first frame — it may be waiting on a row lock — and
-    quick about deciding there are no more.
-    """
-    frames = []
-    timeout = RECEIVE_TIMEOUT
-    while True:
-        try:
-            frames.append(await side.ws.receive_json(timeout=timeout))
-        except TimeoutError:
-            return [frame for frame in frames if not frame["type"].startswith("presence:")]
-        timeout = SILENCE_TIMEOUT
 
 
 async def test_an_invite_reaches_the_invitee_and_is_acknowledged_to_the_inviter(
@@ -388,7 +292,7 @@ async def test_simultaneous_mutual_accepts_produce_one_game(
         await alice.send("invite:accept", ref="a", invite_id=bob_to_alice)
         await bob.send("invite:accept", ref="b", invite_id=alice_to_bob)
 
-        frames = await collect(alice) + await collect(bob)
+        frames = await alice.collect() + await bob.collect()
 
     # Whichever accept arrived second is a conflict, and only one of them is.
     conflicts = [frame for frame in frames if frame["type"] == "error"]
@@ -429,7 +333,7 @@ async def test_an_invite_answered_while_it_is_being_superseded_ends_once(
         await bob.send("invite:accept", ref="r1", invite_id=alice_to_bob)
         await alice.send("invite:reject", ref="r2", invite_id=carol_to_alice)
 
-        told = await collect(carol)
+        told = await carol.collect()
 
     assert len(told) == 1, f"Carol's Invite ended once, so she is told once: {told}"
     assert told[0]["data"]["id"] == carol_to_alice
@@ -593,7 +497,7 @@ async def test_a_refused_frame_does_not_poison_the_rest_of_the_connection(
     async with online(register_user, ws_connect, count=1) as (bob,):
         alice = await register_user()
         async with ws_connect(alice.token) as socket:
-            leaving = Side(alice, socket)
+            leaving = OnlineUser(alice, socket)
 
             from_alice = await invite(leaving, bob)
 
@@ -620,7 +524,7 @@ async def test_going_offline_cancels_your_outbound_invites(
     async with online(register_user, ws_connect, count=2) as (bob, carol):
         alice = await register_user()
         async with ws_connect(alice.token) as socket:
-            leaving = Side(alice, socket)
+            leaving = OnlineUser(alice, socket)
             from_alice = await invite(leaving, bob)
             to_alice = await invite(carol, leaving)
         # Alice's socket has closed, so Alice is no longer Online.

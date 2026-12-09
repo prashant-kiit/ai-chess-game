@@ -18,6 +18,9 @@ dependencies = [
     # migrate between hash schemes, and there is one scheme here.
     "bcrypt>=5.1",
     "pyjwt>=2.15",
+    # The import is `chess`. The `python-chess` distribution is a deprecated
+    # alias frozen at 1.999 — do not depend on that name.
+    "chess>=2.0",
 ]
 
 [project.optional-dependencies]

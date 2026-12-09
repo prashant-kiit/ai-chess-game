@@ -15,8 +15,7 @@ the rationale for all of this. Three consequences shape the code:
 
 import random
 import uuid
-from collections.abc import AsyncIterator, Callable, Sequence
-from contextlib import asynccontextmanager
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -26,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
 from app.models import INITIAL_FEN, Game, GameStatus, Invite, InviteStatus, User
+from app.services.transaction import transaction
 
 # Whether a User is Online. Passed in rather than imported, because presence
 # lives in the socket registry and this module is only about rows.
@@ -75,28 +75,11 @@ class Acceptance:
     superseded: list[Invite]
 
 
-@asynccontextmanager
-async def _transaction(session: AsyncSession) -> AsyncIterator[None]:
-    """Commit on the way out; roll back on any failure.
-
-    Every public function below is exactly one transaction. The rollback
-    matters even for a refusal that wrote nothing: this session lives as long
-    as the socket, so a refused check would otherwise leave it idle in an open
-    transaction for the rest of the connection, holding locks and a snapshot.
-    """
-    try:
-        yield
-        await session.commit()
-    except Exception:
-        await session.rollback()
-        raise
-
-
 async def send(
     session: AsyncSession, inviter_id: uuid.UUID, invitee_id: uuid.UUID, is_online: IsOnline
 ) -> Invite:
     """Offer `inviter_id`'s Game to `invitee_id`, and return the Pending Invite."""
-    async with _transaction(session):
+    async with transaction(session):
         if invitee_id == inviter_id:
             raise SelfInvite("you cannot invite yourself")
 
@@ -133,7 +116,7 @@ async def accept(session: AsyncSession, invitee_id: uuid.UUID, invite_id: uuid.U
     same instant would otherwise each see the other as free and each create a
     Game. The two User rows are the lock that serialises them.
     """
-    async with _transaction(session):
+    async with transaction(session):
         invite = await _addressed_to(session, invite_id, invitee_id)
 
         # In id order, so two accepts over the same two Users queue up rather
@@ -162,7 +145,7 @@ async def accept(session: AsyncSession, invitee_id: uuid.UUID, invite_id: uuid.U
 
 async def reject(session: AsyncSession, invitee_id: uuid.UUID, invite_id: uuid.UUID) -> Invite:
     """Decline an Invite. No Game is created and nothing is left behind."""
-    async with _transaction(session):
+    async with transaction(session):
         invite = await _addressed_to(session, invite_id, invitee_id)
         await _resolve(session, invite, InviteStatus.REJECTED, _now())
     return invite
@@ -170,7 +153,7 @@ async def reject(session: AsyncSession, invitee_id: uuid.UUID, invite_id: uuid.U
 
 async def cancel(session: AsyncSession, inviter_id: uuid.UUID, invite_id: uuid.UUID) -> Invite:
     """Cancel an Invite the Invitee has not answered."""
-    async with _transaction(session):
+    async with transaction(session):
         invite = await _sent_by(session, invite_id, inviter_id)
         await _resolve(session, invite, InviteStatus.CANCELLED, _now())
     return invite
@@ -199,7 +182,7 @@ async def cancel_outbound(session: AsyncSession, inviter_id: uuid.UUID) -> list[
     who is not there (ADR-0006). Their *inbound* Invites are left alone — a
     refresh drops the socket for a moment, and the bell is durable.
     """
-    async with _transaction(session):
+    async with transaction(session):
         claimed = await session.scalars(
             update(Invite)
             .where(Invite.inviter_id == inviter_id, Invite.status == InviteStatus.PENDING)

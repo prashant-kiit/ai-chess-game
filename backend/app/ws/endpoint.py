@@ -23,8 +23,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import SessionDep, user_from_token
 from app.models import User
 from app.security import InvalidToken, decode_access_token
+from app.services.games import GameRefused
 from app.services.invites import InviteRefused
-from app.ws import invites, protocol
+from app.ws import games, invites, protocol
 from app.ws.connection import Connection, Handler
 from app.ws.registry import registry
 
@@ -72,6 +73,11 @@ async def websocket(socket: WebSocket, session: SessionDep) -> None:
             await registry.broadcast(
                 protocol.PresenceJoined(data=connection.user), exclude=connection.user.id
             )
+        # After presence, because a Game is the more specific news and a client
+        # that has just been handed a board should not then be told who is in
+        # the lobby. `arrived` is the same gate as `presence:joined`: a second
+        # tab is this User arriving twice, not an Opponent coming back.
+        await games.resume_on_connect(connection, arrived=not displaced)
         await _serve(connection)
     finally:
         # In a `finally` so a handler that blew up cannot leave this socket in
@@ -83,6 +89,9 @@ async def websocket(socket: WebSocket, session: SessionDep) -> None:
             # gone from the lobby while an Invite of theirs is still sitting in
             # somebody's bell.
             await invites.cancel_outbound_on_disconnect(connection)
+            # A banner for the Opponent and nothing else: the Game stays in
+            # progress and nothing is forfeited — ADR-0007.
+            await games.announce_offline_on_disconnect(connection)
             await registry.broadcast(protocol.PresenceLeft(data=connection.user))
 
 
@@ -168,6 +177,11 @@ async def _dispatch(connection: Connection, frame: Any) -> None:
         # A rule the request broke, not a failure: the client is told which
         # rule and carries on. See `app/ws/invites.py`.
         await connection.send(invites.refusal(exc, envelope.ref))
+    except GameRefused as exc:
+        # The same, for `game:*` — but the frame also carries the server's
+        # authoritative FEN, which has to be read after the refusing
+        # transaction rolled back. See `app/ws/games.py`.
+        await connection.send(await games.refusal(connection, exc, envelope.ref))
     except Exception:
         # The frame was well-formed and we still could not serve it. The client
         # gets an `error` it can tie to its request rather than a dead socket.
@@ -211,6 +225,7 @@ HANDLERS: dict[str, Handler] = {
     "auth": _handle_auth,
     "ping": _handle_ping,
     **invites.HANDLERS,
+    **games.HANDLERS,
 }
 
 

@@ -17,6 +17,19 @@ class GameStatus(enum.StrEnum):
     FINISHED = "finished"
 
 
+class Colour(enum.StrEnum):
+    """Which side of a Game a Player takes — GLOSSARY.md, *Colour*.
+
+    No column holds one: a Player's Colour is which of `white_player_id` and
+    `black_player_id` names them, and whose Turn it is lives inside the FEN.
+    It is an enum all the same, because `game:state` tells a Player their
+    Colour and the server compares it against the side to move on every Move.
+    """
+
+    WHITE = "white"
+    BLACK = "black"
+
+
 class GameResult(enum.StrEnum):
     """How a Game ended for its Players. Set only once the Game is finished."""
 
@@ -63,3 +76,32 @@ class Game(UuidPrimaryKey, CreatedAt, Base):
         pg_enum(Termination, "game_termination"), nullable=True
     )
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    def colour_of(self, user_id: uuid.UUID) -> Colour | None:
+        """Which side this User plays, or `None` if they are not in this Game.
+
+        `None` rather than an exception: "are you a Player here?" and "which
+        Colour are you?" are the same question asked of the same two columns,
+        and every caller has to answer the first one first.
+        """
+        if user_id == self.white_player_id:
+            return Colour.WHITE
+        if user_id == self.black_player_id:
+            return Colour.BLACK
+        return None
+
+    def opponent_of(self, user_id: uuid.UUID) -> uuid.UUID:
+        """The other Player — GLOSSARY.md, *Opponent*.
+
+        Every mutation is made by one of the two and has to reach the other.
+        Call `colour_of` first: this assumes `user_id` is one of them.
+        """
+        return self.black_player_id if user_id == self.white_player_id else self.white_player_id
+
+    def won_by(self, user_id: uuid.UUID) -> GameResult:
+        """The Result in which this Player is the winner.
+
+        Resignation's half of the rules: the rules decide who a checkmate
+        favours, and this decides who a concession does.
+        """
+        return GameResult.WHITE_WON if user_id == self.white_player_id else GameResult.BLACK_WON

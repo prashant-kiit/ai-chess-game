@@ -8,9 +8,10 @@ against.
 import asyncio
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
-from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import pytest
 from alembic.config import Config
@@ -273,6 +274,106 @@ def ws_connect(ws_open: WsOpen) -> WsConnect:
             yield ws
 
     return _connect
+
+
+# Long enough that a slow machine does not fail, short enough that a frame that
+# is never coming fails the test instead of hanging the run.
+RECEIVE_TIMEOUT = 2.0
+
+# Nothing arriving is a positive assertion in several tests, and it costs this
+# long every time, so it is kept short.
+SILENCE_TIMEOUT = 0.2
+
+
+def _is_presence(frame: dict[str, Any]) -> bool:
+    """Whether this frame is about the lobby rather than about the test.
+
+    `presence:list` trails every connection and `presence:joined` /
+    `presence:left` land whenever another test User comes or goes. None of that
+    is what the seam-1 tests are about, and issue 05 already covers it — so
+    every read below skips them.
+    """
+    return str(frame["type"]).startswith("presence:")
+
+
+@dataclass
+class OnlineUser:
+    """One User and the socket they are Online on.
+
+    Every seam-1 test about the socket is written against this: send a frame,
+    read the frames that come back. Shared because `game:*` and `invite:*` are
+    read the same way, and issue 11 spans both.
+    """
+
+    user: AuthedUser
+    ws: AsyncWebSocketSession
+
+    async def send(self, type_: str, ref: str | None = None, **data: Any) -> None:
+        await self.ws.send_json({"type": type_, "data": data, "ref": ref})
+
+    async def next_frame(self) -> dict[str, Any]:
+        """The next frame that is not about presence."""
+        while True:
+            frame: dict[str, Any] = await self.ws.receive_json(timeout=RECEIVE_TIMEOUT)
+            if not _is_presence(frame):
+                return frame
+
+    async def expect(self, type_: str) -> dict[str, Any]:
+        """The next non-presence frame, which must be a `type_`."""
+        frame = await self.next_frame()
+        assert frame["type"] == type_, f"expected {type_}, got {frame}"
+        return frame
+
+    async def expect_error(self, code: str, ref: str | None = None) -> dict[str, Any]:
+        frame = await self.expect("error")
+        assert frame["data"]["code"] == code, f"expected {code}, got {frame}"
+        if ref is not None:
+            assert frame["ref"] == ref
+        return frame
+
+    async def expect_silence(self) -> None:
+        """No frame of consequence is coming for this User."""
+        while True:
+            try:
+                frame = await self.ws.receive_json(timeout=SILENCE_TIMEOUT)
+            except TimeoutError:
+                return
+            assert _is_presence(frame), f"expected no frame, got {frame}"
+
+    async def collect(self) -> list[dict[str, Any]]:
+        """Every frame still coming to this User, for tests with no fixed order.
+
+        Patient about the first frame — it may be waiting on a row lock — and
+        quick about deciding there are no more.
+        """
+        frames = []
+        timeout = RECEIVE_TIMEOUT
+        while True:
+            try:
+                frames.append(await self.ws.receive_json(timeout=timeout))
+            except TimeoutError:
+                return [frame for frame in frames if not _is_presence(frame)]
+            timeout = SILENCE_TIMEOUT
+
+
+@asynccontextmanager
+async def online(
+    register_user: RegisterUser, ws_connect: WsConnect, count: int = 2
+) -> AsyncIterator[list[OnlineUser]]:
+    """`count` fresh Users, each registered and Online on a socket of their own.
+
+    A helper rather than a fixture: `ws_connect` opens anyio cancel scopes, and
+    pytest-asyncio tears an async fixture down in a different task than it set
+    it up in, which those scopes refuse. Entered from the test body, they close
+    in the task that opened them.
+    """
+    async with AsyncExitStack() as sockets:
+        users = []
+        for _ in range(count):
+            user = await register_user()
+            socket = await sockets.enter_async_context(ws_connect(user.token))
+            users.append(OnlineUser(user, socket))
+        yield users
 
 
 UserFactory = Callable[..., Awaitable[User]]
