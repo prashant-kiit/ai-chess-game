@@ -31,13 +31,6 @@
   gap: 0.75rem;
 }
 
-/* Reserved for the notification bell (issue 08). Holds its width so the
-   header does not shift when the bell appears. */
-.shell-bell-slot {
-  width: 2rem;
-  height: 2rem;
-}
-
 .shell-username {
   color: var(--text-muted);
 }
@@ -184,6 +177,148 @@
 
 .lobby-username {
   font-weight: 600;
+}
+
+/* Why the Invite buttons are off, and the way back into the Game. */
+.lobby-notice {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+  color: var(--text-muted);
+  font-size: 0.875rem;
+}
+
+/* Notification bell */
+
+.bell {
+  position: relative;
+}
+
+.bell-button {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: transparent;
+  line-height: 1;
+}
+
+/* Hangs off the bell rather than sitting beside it, so the header does not
+   shift sideways when an Invite arrives. */
+.bell-badge {
+  position: absolute;
+  top: -0.25rem;
+  right: -0.25rem;
+  min-width: 1.125rem;
+  padding: 0 0.25rem;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-text);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  line-height: 1.125rem;
+  text-align: center;
+}
+
+.bell-menu {
+  position: absolute;
+  top: calc(100% + 0.5rem);
+  right: 0;
+  z-index: 10;
+  width: 18rem;
+  padding: 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 40%);
+}
+
+.bell-empty {
+  margin: 0;
+  padding: 0.25rem;
+  color: var(--text-muted);
+  font-size: 0.875rem;
+}
+
+.bell-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bell-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.375rem 0.25rem;
+}
+
+.bell-row + .bell-row {
+  border-top: 1px solid var(--border);
+}
+
+.bell-inviter {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.bell-row-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 0.375rem;
+}
+
+/* Toasts */
+
+.toasts {
+  position: fixed;
+  right: 1.25rem;
+  bottom: 1.25rem;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  max-width: min(22rem, calc(100vw - 2.5rem));
+}
+
+.toast {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.625rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 40%);
+  font-size: 0.875rem;
+}
+
+.toast-dismiss {
+  flex-shrink: 0;
+  padding: 0 0.25rem;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 1rem;
+  line-height: 1;
+}
+
+.toast-dismiss:hover {
+  color: var(--text);
 }
 
 /* Misc */

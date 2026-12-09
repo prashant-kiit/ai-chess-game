@@ -62,6 +62,11 @@ button:disabled {
   font-weight: 600;
 }
 
+/* A button in a tight row — a bell dropdown — rather than its own block. */
+.button-small {
+  padding: 0.375rem 0.75rem;
+}
+
 .button-quiet {
   padding: 0.375rem 0.75rem;
   border: 1px solid var(--border);

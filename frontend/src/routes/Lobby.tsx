@@ -5,8 +5,12 @@
  * than looking like something that failed to load.
  */
 
+import { Link } from "react-router-dom";
+
 import type { Connectivity, User } from "../api/ws";
 import { useConnectivity } from "../store/connection";
+import { useGameInProgress } from "../store/game";
+import { useInvited, useInvitesStore } from "../store/invites";
 import { useOnlineUsers } from "../store/presence";
 
 /** What an empty list means, which turns on whether we could have heard.
@@ -20,25 +24,23 @@ const EMPTY_STATE: Record<Connectivity, string> = {
   closed: "Not connected.",
 };
 
-type LobbyProps = {
-  /** Offer a Game to one Online User.
-   *
-   * Absent until issue 07 ships the server's `invite:send` and issue 08 wires
-   * this up. Without it each button is disabled: the alternative is a button
-   * that pushes a frame no handler answers and reports nothing back, which
-   * looks like it worked. Issue 08 also disables these while you have a Game
-   * in progress — that rule is its own, not this one's.
-   */
-  onInvite?: (invitee: User) => void;
-};
-
-export function Lobby({ onInvite }: LobbyProps) {
+export function Lobby() {
   const users = useOnlineUsers();
   const connectivity = useConnectivity();
+  const gameId = useGameInProgress();
 
   return (
     <section className="lobby">
       <h1>Lobby</h1>
+
+      {/* At most one Game per User is In Progress, so every Invite below would
+          be refused while this one is. The way back in is the point: a User who
+          wandered out of their Game has no other route to it. */}
+      {gameId !== null && (
+        <p className="lobby-notice" role="status">
+          You have a game in progress. <Link to={`/game/${gameId}`}>Back to your game</Link>
+        </p>
+      )}
 
       {users.length === 0 ? (
         <p className="lobby-empty">{EMPTY_STATE[connectivity]}</p>
@@ -47,19 +49,37 @@ export function Lobby({ onInvite }: LobbyProps) {
           {users.map((user) => (
             <li key={user.id} className="lobby-row">
               <span className="lobby-username">{user.username}</span>
-              <button
-                type="button"
-                className="button-primary"
-                disabled={onInvite === undefined}
-                title={onInvite === undefined ? "Inviting is not wired up yet" : undefined}
-                onClick={() => onInvite?.(user)}
-              >
-                Invite
-              </button>
+              <InviteButton invitee={user} playing={gameId !== null} />
             </li>
           ))}
         </ul>
       )}
     </section>
+  );
+}
+
+type InviteButtonProps = {
+  invitee: User;
+  /** Whether I have a Game In Progress, which is the whole list's answer and
+   *  not this row's: it has nothing to do with who the Invitee is. */
+  playing: boolean;
+};
+
+function InviteButton({ invitee, playing }: InviteButtonProps) {
+  const invited = useInvited(invitee.id);
+  const send = useInvitesStore((state) => state.send);
+
+  return (
+    <button
+      type="button"
+      className="button-primary"
+      // Already invited, so pressing again earns only a `duplicate_invite`.
+      // Saying so is better than offering it and then refusing.
+      disabled={playing || invited}
+      title={playing ? "Finish your game first" : undefined}
+      onClick={() => send(invitee)}
+    >
+      {invited ? "Invited" : "Invite"}
+    </button>
   );
 }

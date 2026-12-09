@@ -8,21 +8,31 @@
  */
 
 import { useEffect } from "react";
-import { Link, Outlet } from "react-router-dom";
+import { Link, Outlet, useNavigate } from "react-router-dom";
 
 import { ws } from "../api/ws";
 import { useAuthStore } from "../store/auth";
 import { subscribeConnection, useDisplaced } from "../store/connection";
+import { subscribeGame } from "../store/game";
+import { subscribeInvites } from "../store/invites";
 import { subscribePresence } from "../store/presence";
+import { NotificationBell } from "./NotificationBell";
+import { Toasts } from "./Toasts";
 
 export function AppShell() {
   const user = useAuthStore((state) => state.user);
   const logout = useAuthStore((state) => state.logout);
   const disown = useAuthStore((state) => state.disown);
   const displaced = useDisplaced();
+  const navigate = useNavigate();
 
   useEffect(() => {
-    const unsubscribers = [subscribeConnection(), subscribePresence()];
+    const unsubscribers = [
+      subscribeConnection(),
+      subscribePresence(),
+      subscribeInvites(),
+      subscribeGame(),
+    ];
     const unsubscribeRefusal = ws.onConnectivity((_connectivity, closed) => {
       // The handshake was turned away and the client has stopped retrying, so
       // every screen behind this header is inert from here on. The token is no
@@ -45,6 +55,21 @@ export function AppShell() {
     };
   }, [disown]);
 
+  useEffect(() => {
+    // Both Users land in the Game the instant the Invite is Accepted: the
+    // Invitee who pressed Accept, and the Inviter, who pressed nothing and
+    // would otherwise be left in the lobby staring at an Invite that has gone.
+    //
+    // Driven by the frame rather than by `store/game.ts` holding the same id,
+    // because this has to be a one-off: a Player who walks back to the lobby
+    // mid-Game must stay there, and state they are still in a Game would send
+    // them straight back.
+    return ws.on("invite:resolved", (invite) => {
+      if (invite.status !== "accepted" || invite.game_id === null) return;
+      void navigate(`/game/${invite.game_id}`);
+    });
+  }, [navigate]);
+
   return (
     <div className="shell">
       <header className="shell-header">
@@ -52,8 +77,7 @@ export function AppShell() {
           Chess
         </Link>
         <div className="shell-actions">
-          {/* Issue 08 puts the notification bell here. */}
-          <div className="shell-bell-slot" />
+          <NotificationBell />
           {user !== null && <span className="shell-username">{user.username}</span>}
           <button type="button" className="button-quiet" onClick={logout}>
             Log out
@@ -84,6 +108,10 @@ export function AppShell() {
       <main className="shell-main">
         <Outlet />
       </main>
+
+      {/* Outside `main`, and last, because a toast floats over every screen
+          and belongs to none of them. */}
+      <Toasts />
     </div>
   );
 }

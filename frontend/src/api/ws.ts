@@ -24,12 +24,45 @@ export type User = {
   username: string;
 };
 
+/** An Invite that has been sent and not yet answered.
+ *
+ * One shape for three sources — `invite:sent`, `invite:received` and
+ * `GET /api/invites/pending` — so the bell never has to tell them apart.
+ */
+export type PendingInvite = {
+  id: string;
+  inviter: User;
+  invitee: User;
+  created_at: string;
+};
+
+/** How an Invite ended. Pending is absent on purpose: these are the Statuses
+ *  an Invite can be in once it has stopped being Pending. */
+export type SettledStatus = "accepted" | "rejected" | "cancelled";
+
+/** An Invite that has ended, and what it left behind.
+ *
+ * `game_id` is set only when the Status is `accepted` — there is no Game until
+ * an Invite is Accepted (ADR-0006).
+ */
+export type ResolvedInvite = {
+  id: string;
+  inviter: User;
+  invitee: User;
+  status: SettledStatus;
+  game_id: string | null;
+};
+
 /** Server → client frames, keyed by `type`. Later issues add their own. */
 export type ServerMessages = {
   "auth:ok": User;
   "presence:list": { users: User[] };
   "presence:joined": User;
   "presence:left": User;
+  "invite:sent": PendingInvite;
+  "invite:received": PendingInvite;
+  "invite:resolved": ResolvedInvite;
+  "invite:cancelled": ResolvedInvite;
   pong: Record<string, never>;
   error: { code: string; message: string };
 };
@@ -38,7 +71,19 @@ export type ServerMessages = {
 export type ClientMessages = {
   auth: { token: string };
   ping: Record<string, never>;
+  "invite:send": { invitee_id: string };
+  "invite:accept": { invite_id: string };
+  "invite:reject": { invite_id: string };
+  "invite:cancel": { invite_id: string };
 };
+
+/** The Invitee has no live connection, so the Invite could not reach them.
+ *
+ * The one refusal code the client words itself. The server's message cannot
+ * name the Invitee — it will not say whether a guessed id belongs to anybody —
+ * and the sender knows which row they pressed.
+ */
+export const INVITEE_OFFLINE = "invitee_offline";
 
 export type ServerType = keyof ServerMessages;
 export type ClientType = keyof ClientMessages;
