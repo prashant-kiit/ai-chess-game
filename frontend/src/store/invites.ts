@@ -16,7 +16,7 @@ import { useShallow } from "zustand/react/shallow";
 // Aliased: `get` is also zustand's reader for this store's own state.
 import { get as httpGet } from "../api/http";
 import { INVITEE_OFFLINE, ws, type PendingInvite, type Unsubscribe, type User } from "../api/ws";
-import { useToastStore } from "./toasts";
+import { OFFLINE_MESSAGE, useToastStore } from "./toasts";
 
 /** One `invite:*` request still waiting for its ack or its `error`.
  *
@@ -33,9 +33,6 @@ const inFlight = new Map<string, InFlight>();
 
 /** Hydrations started, so a slow one cannot land on top of a newer one. */
 let hydrations = 0;
-
-/** What to tell a User whose request never left the building. */
-const OFFLINE_MESSAGE = "You are not connected, so that could not be sent.";
 
 type InvitesState = {
   /** The Pending Invites addressed to me, by id — the whole of the bell.

@@ -18,6 +18,15 @@ export type Toast = {
 
 const DISMISS_AFTER_MS = 5_000;
 
+/** What to tell a User whose request never left the building.
+ *
+ * Here rather than in either store because both say it, about the same thing:
+ * a frame is never held for a later flush (see `api/ws.ts`), so a request made
+ * while the socket is down simply did not happen — and the User has to be
+ * told, because they just watched themselves press something.
+ */
+export const OFFLINE_MESSAGE = "You are not connected, so that could not be sent.";
+
 type ToastState = {
   /** Oldest first, which is the order they stack on screen in. */
   toasts: Toast[];

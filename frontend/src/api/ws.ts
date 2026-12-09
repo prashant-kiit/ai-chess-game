@@ -53,7 +53,81 @@ export type ResolvedInvite = {
   game_id: string | null;
 };
 
-/** Server → client frames, keyed by `type`. Later issues add their own. */
+/** Which side of a Game a Player takes. */
+export type Colour = "white" | "black";
+
+/** The phase a Game is in. A Finished Game's board is frozen. */
+export type GameStatus = "in_progress" | "finished";
+
+/** How a Game ended for its Players. Set only once the Game is Finished. */
+export type GameResult = "white_won" | "black_won" | "draw";
+
+/** What produced a Game's Result. */
+export type Termination =
+  | "checkmate"
+  | "stalemate"
+  | "resignation"
+  | "insufficient_material"
+  | "fifty_move";
+
+/** A whole Game as one of its two Players sees it.
+ *
+ * `colour` and `opponent` are relative to whoever is being told, which is what
+ * lets one shape serve a reconnecting Player and `GET /api/games/active` alike.
+ * Adopted wholesale and never merged — see `store/game.ts`.
+ */
+export type GameStateData = {
+  game_id: string;
+  /** The Position the server holds — the only one that counts (ADR-0002). */
+  fen: string;
+  /** How many Moves are in the log. The next Move is this plus one. */
+  ply: number;
+  /** Which side *you* are, so the board knows which way round to sit. */
+  colour: Colour;
+  status: GameStatus;
+  result: GameResult | null;
+  termination: Termination | null;
+  opponent: User;
+  /** Whether the Opponent has a live connection right now. A Game waits for a
+   *  Player who has gone (ADR-0007), so this drives a banner and nothing else. */
+  opponent_online: boolean;
+};
+
+/** One Ply, as it landed. Both Players are sent the same payload. */
+export type GameMoveData = {
+  game_id: string;
+  ply: number;
+  uci: string;
+  san: string;
+  /** The Position after the Move, so a client can resync without replaying. */
+  fen: string;
+};
+
+/** How a Game finished. The board freezes — see `GLOSSARY.md`, *Finished*.
+ *
+ * Carries the final Position because a Resignation appends no Move, so this can
+ * be the only frame that announces it.
+ */
+export type GameEndedData = {
+  game_id: string;
+  result: GameResult;
+  termination: Termination;
+  fen: string;
+};
+
+/** One refused frame, named by a code the client may branch on.
+ *
+ * `fen` is the server's authoritative Position, on a refusal that has one. The
+ * client paints a Move before sending it (ADR-0002), so a refusal has to say
+ * what to revert to. Null for every refusal that is not about a Game.
+ */
+export type ErrorData = {
+  code: string;
+  message: string;
+  fen: string | null;
+};
+
+/** Server → client frames, keyed by `type`. */
 export type ServerMessages = {
   "auth:ok": User;
   "presence:list": { users: User[] };
@@ -63,11 +137,16 @@ export type ServerMessages = {
   "invite:received": PendingInvite;
   "invite:resolved": ResolvedInvite;
   "invite:cancelled": ResolvedInvite;
+  "game:state": GameStateData;
+  "game:move": GameMoveData;
+  "game:ended": GameEndedData;
+  "opponent:online": User;
+  "opponent:offline": User;
   pong: Record<string, never>;
-  error: { code: string; message: string };
+  error: ErrorData;
 };
 
-/** Client → server frames, keyed by `type`. Later issues add their own. */
+/** Client → server frames, keyed by `type`. */
 export type ClientMessages = {
   auth: { token: string };
   ping: Record<string, never>;
@@ -75,6 +154,11 @@ export type ClientMessages = {
   "invite:accept": { invite_id: string };
   "invite:reject": { invite_id: string };
   "invite:cancel": { invite_id: string };
+  /** No FEN, deliberately and permanently: the server derives the Position
+   *  from its own log and the client's view of it is never an input (ADR-0002).
+   *  `ply` is the optimistic concurrency token from ADR-0003. */
+  "game:move": { game_id: string; ply: number; uci: string };
+  "game:resign": { game_id: string };
 };
 
 /** The Invitee has no live connection, so the Invite could not reach them.
@@ -94,7 +178,7 @@ export type Handler<T extends ServerType> = (data: ServerMessages[T], ref: strin
 /** Whether the socket is up.
  *
  * Not named `Status`: `GLOSSARY.md` gives **Status** to the phase of a Game or
- * an Invite, and that one reaches the frontend in issue 10.
+ * an Invite, and `GameStatus` above is that one.
  */
 export type Connectivity = "closed" | "connecting" | "open";
 

@@ -193,6 +193,154 @@
   font-size: 0.875rem;
 }
 
+/* Game */
+
+.game {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  max-width: 34rem;
+}
+
+.game-waiting {
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.game-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.game-players {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.game-colour,
+.game-versus {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+.game-whose-turn {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.875rem;
+}
+
+.game-turn {
+  color: var(--text-muted);
+}
+
+/* The one thing in the header worth interrupting for. */
+.game-check {
+  padding: 0.125rem 0.5rem;
+  border-radius: 999px;
+  background: var(--danger);
+  color: var(--accent-text);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.game-confirm {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.875rem;
+}
+
+/* Your Opponent has gone. Informative, not a win — ADR-0007 — so it is not in
+   --danger. */
+.game-banner {
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+  color: var(--text-muted);
+  font-size: 0.875rem;
+}
+
+/* `position: relative` so the promotion dialog can cover the board, which is
+   also what stops a square being clicked while a pawn waits to be named. */
+.game-board {
+  position: relative;
+  width: 100%;
+}
+
+.game-ending {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap);
+  padding: 0.875rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+}
+
+.game-result {
+  margin: 0;
+  font-size: 1.125rem;
+  font-weight: 700;
+}
+
+/* Promotion dialog */
+
+.promotion {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  background: color-mix(in srgb, var(--surface) 85%, transparent);
+}
+
+.promotion-prompt {
+  margin: 0;
+  font-weight: 600;
+}
+
+.promotion-pieces {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.promotion-piece {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+  color: var(--text);
+  font-size: 0.75rem;
+}
+
+.promotion-piece:hover {
+  border-color: var(--accent);
+}
+
+.promotion-glyph {
+  font-size: 2rem;
+  line-height: 1;
+}
+
 /* Notification bell */
 
 .bell {
