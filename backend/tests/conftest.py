@@ -7,7 +7,7 @@ against.
 
 import asyncio
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,6 +26,7 @@ from app.config import settings
 from app.db import get_session
 from app.main import app
 from app.models import Game, GameStatus, User
+from app.ws.registry import registry
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 BASE_URL = "http://test"
@@ -176,34 +177,60 @@ async def register_user(client: AsyncClient) -> AsyncIterator[RegisterUser]:
         await authed.aclose()
 
 
+WsOpen = Callable[[], AbstractAsyncContextManager[AsyncWebSocketSession]]
 WsConnect = Callable[[str], AbstractAsyncContextManager[AsyncWebSocketSession]]
 
 
+@pytest.fixture(autouse=True)
+def _empty_registry() -> Iterator[None]:
+    """No socket from a previous test is Online during this one.
+
+    The registry is process-global (ADR-0005), so a test that left one behind
+    would otherwise show up as a stranger in the next test's `presence:list`.
+    """
+    registry.clear()
+    yield
+    registry.clear()
+
+
 @pytest.fixture
-def ws_connect(client: AsyncClient) -> WsConnect:
-    """Open `/api/ws` and complete the `auth` first-frame handshake.
-
-    The socket comes back live and authenticated, so tests start from the state
-    a browser reaches after connecting. Issue 05 builds the endpoint and
-    extends this helper; later tickets use it rather than writing their own.
-
-        async with ws_connect(user.token) as ws:
-            await ws.send_json({"type": "ping", "data": {}, "ref": "r1"})
-
-    Only the `auth:ok` frame is consumed. Issue 05 sends `presence:list` right
-    after it and asserts on it, so the next `receive_json()` is that, not the
-    reply to whatever you sent first — read it off before asserting.
+def ws_open(client: AsyncClient) -> WsOpen:
+    """Open `/api/ws` and send nothing, for tests about the handshake itself.
 
     Takes `client` so the `get_session` override is in place; the socket needs a
     WebSocket-capable transport of its own.
     """
 
     @asynccontextmanager
-    async def _connect(token: str) -> AsyncIterator[AsyncWebSocketSession]:
+    async def _open() -> AsyncIterator[AsyncWebSocketSession]:
         async with (
             AsyncClient(transport=ASGIWebSocketTransport(app), base_url=BASE_URL) as ws_client,
             aconnect_ws("/api/ws", ws_client) as ws,
         ):
+            yield ws
+
+    return _open
+
+
+@pytest.fixture
+def ws_connect(ws_open: WsOpen) -> WsConnect:
+    """Open `/api/ws` and complete the `auth` first-frame handshake.
+
+    The socket comes back live and authenticated, so tests start from the state
+    a browser reaches after connecting. Later tickets use this rather than
+    writing their own.
+
+        async with ws_connect(user.token) as ws:
+            await ws.send_json({"type": "ping", "data": {}, "ref": "r1"})
+
+    Only the `auth:ok` frame is consumed. The endpoint sends `presence:list`
+    right after it, so the next `receive_json()` is that, not the reply to
+    whatever you sent first — read it off before asserting.
+    """
+
+    @asynccontextmanager
+    async def _connect(token: str) -> AsyncIterator[AsyncWebSocketSession]:
+        async with ws_open() as ws:
             await ws.send_json({"type": "auth", "data": {"token": token}, "ref": "auth"})
             ack = await ws.receive_json()
             assert ack["type"] == "auth:ok", f"handshake failed: {ack}"
