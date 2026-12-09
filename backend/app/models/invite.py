@@ -4,9 +4,10 @@ from datetime import datetime
 
 from sqlalchemy import DateTime, ForeignKey, Index
 from sqlalchemy.dialects.postgresql import UUID
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, CreatedAt, UuidPrimaryKey, pg_enum
+from app.models.user import User
 
 
 class InviteStatus(enum.StrEnum):
@@ -47,3 +48,18 @@ class Invite(UuidPrimaryKey, CreatedAt, Base):
         UUID(as_uuid=True), ForeignKey("games.id", ondelete="RESTRICT"), nullable=True
     )
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    # Both Users, because every Invite frame names them: the bell renders the
+    # Inviter's username and a cancellation toast names the Invitee.
+    # `raise_on_sql` so a query that forgot to load them fails here rather than
+    # issuing one extra SELECT per Invite from inside a fan-out loop.
+    inviter: Mapped[User] = relationship(foreign_keys=[inviter_id], lazy="raise_on_sql")
+    invitee: Mapped[User] = relationship(foreign_keys=[invitee_id], lazy="raise_on_sql")
+
+    def other_party(self, user_id: uuid.UUID) -> uuid.UUID:
+        """Whichever of the two Users is not `user_id`.
+
+        Every transition is made by one of the two and has to reach the other,
+        and which of them is which depends on the transition.
+        """
+        return self.invitee_id if self.inviter_id == user_id else self.inviter_id

@@ -8,6 +8,9 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import FEN_LENGTH, Base, CreatedAt, UuidPrimaryKey, pg_enum
 
+# The standard starting Position, which is the `fen` every Game begins at.
+INITIAL_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+
 
 class GameStatus(enum.StrEnum):
     IN_PROGRESS = "in_progress"

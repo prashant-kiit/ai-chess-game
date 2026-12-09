@@ -7,14 +7,12 @@ The shape of a connection's life:
 3. read frames and hand each to the handler registered for its `type`;
 4. deregister and announce the departure, whatever went wrong.
 
-Later issues add their `invite:*` and `game:*` entries to `HANDLERS`; this one
-ships `auth` and `ping`.
+`HANDLERS` is the whole routing table: `auth` and `ping` live here, and each
+family of frames contributes its own mapping from its own module.
 """
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
 from typing import Any
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
@@ -25,7 +23,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import SessionDep, user_from_token
 from app.models import User
 from app.security import InvalidToken, decode_access_token
-from app.ws import protocol
+from app.services.invites import InviteRefused
+from app.ws import invites, protocol
+from app.ws.connection import Connection, Handler
 from app.ws.registry import registry
 
 logger = logging.getLogger(__name__)
@@ -37,34 +37,6 @@ router = APIRouter()
 # reach the query string, so the credential arrives in the first frame instead —
 # and an unauthenticated socket must not be left open waiting for it.
 AUTH_TIMEOUT_SECONDS = 5.0
-
-
-@dataclass(frozen=True)
-class Connection:
-    """One authenticated socket: who is on it, and what a handler may reach."""
-
-    user: User
-    socket: WebSocket
-    session: AsyncSession
-
-    @property
-    def whoami(self) -> protocol.User:
-        """This User as the rest of the lobby sees them."""
-        return protocol.User.model_validate(self.user)
-
-    async def send(self, message: protocol.ServerMessage) -> None:
-        """Push a frame to this socket.
-
-        Unlike `registry.send_to`, a vanished socket raises here rather than
-        being swallowed: this is the frame going to *this* connection, so a
-        failure means this connection is over and the read loop should unwind
-        to the `finally` that deregisters it. Swallowing belongs to messages
-        bound for somebody else, who may leave at any moment.
-        """
-        await self.socket.send_json(message.model_dump(mode="json"))
-
-
-Handler = Callable[[Connection, Any], Awaitable[None]]
 
 
 @router.websocket("/ws")
@@ -84,9 +56,9 @@ async def websocket(socket: WebSocket, session: SessionDep) -> None:
     # displaced, and a `presence:joined` for somebody else could overtake our
     # own `auth:ok` — the one frame a client is entitled to receive first.
     # Nothing is missed by waiting: `presence:list` below is the current truth.
-    await connection.send(protocol.AuthOk(data=connection.whoami, ref=ref))
+    await connection.send(protocol.AuthOk(data=connection.user, ref=ref))
 
-    displaced = await registry.connect(user.id, socket)
+    displaced = await registry.connect(connection.user.id, socket)
     try:
         await connection.send(
             protocol.PresenceList(
@@ -98,7 +70,7 @@ async def websocket(socket: WebSocket, session: SessionDep) -> None:
         # `presence:joined` for a User who was already Online is simply untrue.
         if not displaced:
             await registry.broadcast(
-                protocol.PresenceJoined(data=connection.whoami), exclude=user.id
+                protocol.PresenceJoined(data=connection.user), exclude=connection.user.id
             )
         await _serve(connection)
     finally:
@@ -106,22 +78,32 @@ async def websocket(socket: WebSocket, session: SessionDep) -> None:
         # the registry, where every later message to this User would vanish
         # into it. `disconnect` is False when a newer socket has taken over, in
         # which case this User is still Online and has not left.
-        if registry.disconnect(user.id, socket):
-            await registry.broadcast(protocol.PresenceLeft(data=connection.whoami))
+        if registry.disconnect(connection.user.id, socket):
+            # Before `presence:left`, so there is no moment in which a User is
+            # gone from the lobby while an Invite of theirs is still sitting in
+            # somebody's bell.
+            await invites.cancel_outbound_on_disconnect(connection)
+            await registry.broadcast(protocol.PresenceLeft(data=connection.user))
 
 
-async def _authenticate(socket: WebSocket, session: AsyncSession) -> tuple[User, str | None] | None:
+async def _authenticate(
+    socket: WebSocket, session: AsyncSession
+) -> tuple[protocol.User, str | None] | None:
     """The User behind the first frame and its `ref`, to echo on `auth:ok`.
 
     `None` with the socket closed `4401` on any failure. Everything about the
     first frame is the same failure: absent, late, malformed, not an `auth`, or
     carrying a token the server will not have. The client learns only that it
     must log in again.
+
+    The row is converted to `protocol.User` here and the SQLAlchemy instance
+    dropped: see `Connection`, which must not hold one past this point.
     """
     try:
         frame = await asyncio.wait_for(socket.receive_json(), AUTH_TIMEOUT_SECONDS)
         message = protocol.AuthMessage.model_validate(frame)
-        return await user_from_token(session, message.data.token), message.ref
+        user = await user_from_token(session, message.data.token)
+        return protocol.User.model_validate(user), message.ref
     except (TimeoutError, ValidationError, InvalidToken, ValueError):
         await socket.close(code=protocol.WS_UNAUTHENTICATED)
         return None
@@ -182,6 +164,10 @@ async def _dispatch(connection: Connection, frame: Any) -> None:
         await handler(connection, message)
     except WebSocketDisconnect:
         raise
+    except InviteRefused as exc:
+        # A rule the request broke, not a failure: the client is told which
+        # rule and carries on. See `app/ws/invites.py`.
+        await connection.send(invites.refusal(exc, envelope.ref))
     except Exception:
         # The frame was well-formed and we still could not serve it. The client
         # gets an `error` it can tie to its request rather than a dead socket.
@@ -213,7 +199,7 @@ async def _handle_auth(connection: Connection, message: protocol.AuthMessage) ->
         )
         return
 
-    await connection.send(protocol.AuthOk(data=connection.whoami, ref=message.ref))
+    await connection.send(protocol.AuthOk(data=connection.user, ref=message.ref))
 
 
 async def _handle_ping(connection: Connection, message: protocol.PingMessage) -> None:
@@ -224,6 +210,7 @@ async def _handle_ping(connection: Connection, message: protocol.PingMessage) ->
 HANDLERS: dict[str, Handler] = {
     "auth": _handle_auth,
     "ping": _handle_ping,
+    **invites.HANDLERS,
 }
 
 

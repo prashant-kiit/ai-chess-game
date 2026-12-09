@@ -19,7 +19,13 @@ from httpx_ws import AsyncWebSocketSession, aconnect_ws
 from httpx_ws.transport import ASGIWebSocketTransport
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
-from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession, create_async_engine
+from sqlalchemy.ext.asyncio import (
+    AsyncConnection,
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 
 from alembic import command
 from app.config import settings
@@ -118,6 +124,36 @@ async def client(db_session: AsyncSession) -> AsyncIterator[AsyncClient]:
             yield http_client
     finally:
         app.dependency_overrides.pop(get_session, None)
+
+
+@pytest.fixture
+async def unshared_sessions(
+    client: AsyncClient, db_engine: AsyncEngine
+) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
+    """Give the app a session of its own per connection, committing for real.
+
+    Every other test shares one `AsyncSession` with the app, which is what
+    makes the rollback-per-test trick work. One `AsyncSession` cannot serve two
+    sockets at once, though — SQLAlchemy refuses concurrent operations on it —
+    so a test about two Users acting at the *same instant* has to give each
+    connection its own. The writes are then real, and the tables are emptied
+    afterwards instead of rolled back.
+
+    Request it alongside `client`, whose override it replaces, and use the
+    factory it yields for any reads of your own.
+    """
+    factory = async_sessionmaker(db_engine, expire_on_commit=False, autoflush=False)
+
+    async def _session_override() -> AsyncIterator[AsyncSession]:
+        async with factory() as session:
+            yield session
+
+    app.dependency_overrides[get_session] = _session_override
+    try:
+        yield factory
+    finally:
+        async with db_engine.begin() as connection:
+            await connection.execute(text("TRUNCATE moves, invites, games, users"))
 
 
 @dataclass
