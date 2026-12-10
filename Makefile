@@ -15,6 +15,9 @@ env: ## Create .env from .env.example if missing
 up: env ## Start all services in the background
 	$(COMPOSE) up -d
 
+down: ## Stop all containers
+	$(COMPOSE) stop
+
 down: ## Stop and remove containers (keeps the db volume)
 	$(COMPOSE) down
 
