@@ -32,6 +32,10 @@ _Avoid_: Logged in, signed in, has a session, authorised
 The state of a **User** holding a live connection to the server over which they are **Authenticated**. An Authenticated User with no live connection is not Online.
 _Avoid_: Logged in, signed in, active, available
 
+**Bot**:
+A program that plays as one **User** by driving the real UI in a browser. A Bot is not a kind of User and holds no privilege a User lacks: it logs in through the login screen, becomes **Online** by the same socket, and becomes a **Player** the same way a person does. Nothing server-side knows a Bot from anyone else.
+_Avoid_: AI, engine, agent, robot, computer player, opponent
+
 ### Invites
 
 **Invite**:

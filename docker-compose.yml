@@ -27,6 +27,11 @@ services:
       APP_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-chess}:${POSTGRES_PASSWORD:-chess}@db:5432/chess
       APP_JWT_SECRET: ${APP_JWT_SECRET:-dev-only-insecure-secret-replace-me-in-production}
       APP_CORS_ORIGINS: '["http://localhost:5173"]'
+      # throwaway: read only by scripts/seed_bot.py, delete with bot/. Passed
+      # through empty rather than defaulted, so a missing .env fails loudly
+      # instead of seeding a User with a password nobody chose.
+      BOT_USERNAME: ${BOT_USERNAME:-}
+      BOT_PASSWORD: ${BOT_PASSWORD:-}
     ports:
       - "8000:8000"
     volumes:

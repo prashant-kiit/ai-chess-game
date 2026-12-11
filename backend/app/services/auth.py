@@ -41,10 +41,10 @@ async def register(session: AsyncSession, username: str, password: str) -> User:
     Raises `InvalidRegistration` if either field breaks a rule, or
     `UsernameTaken` if the username is in use.
     """
-    _check_username(username)
-    _check_password(password)
+    check_username(username)
+    check_password(password)
 
-    if await _find_by_username(session, username) is not None:
+    if await find_by_username(session, username) is not None:
         raise UsernameTaken(username)
 
     user = User(username=username, password_hash=hash_password(password))
@@ -61,14 +61,19 @@ async def register(session: AsyncSession, username: str, password: str) -> User:
 
 async def authenticate(session: AsyncSession, username: str, password: str) -> User:
     """The User those credentials belong to. Raises `InvalidCredentials` otherwise."""
-    user = await _find_by_username(session, username)
+    user = await find_by_username(session, username)
     matches = verify_password(password, user.password_hash if user else UNKNOWN_USER_HASH)
     if user is None or not matches:
         raise InvalidCredentials(username)
     return user
 
 
-def _check_username(username: str) -> None:
+def check_username(username: str) -> None:
+    """Whether a username is one registration allows. Raises `InvalidRegistration`.
+
+    Public because `scripts/seed_bot.py` seeds a User outside the signup form
+    and has to hold it to the same rule, rather than restating it.
+    """
     if not USERNAME_PATTERN.fullmatch(username):
         raise InvalidRegistration(
             f"Username must be {USERNAME_MIN_LENGTH}–{USERNAME_MAX_LENGTH} characters "
@@ -76,7 +81,8 @@ def _check_username(username: str) -> None:
         )
 
 
-def _check_password(password: str) -> None:
+def check_password(password: str) -> None:
+    """Whether a password is one registration allows. Raises `InvalidRegistration`."""
     if len(password) < PASSWORD_MIN_LENGTH:
         raise InvalidRegistration(f"Password must be at least {PASSWORD_MIN_LENGTH} characters")
     # Measured in bytes, not characters: bcrypt refuses anything past 72 bytes,
@@ -85,6 +91,6 @@ def _check_password(password: str) -> None:
         raise InvalidRegistration(f"Password must be at most {MAX_PASSWORD_BYTES} bytes")
 
 
-async def _find_by_username(session: AsyncSession, username: str) -> User | None:
+async def find_by_username(session: AsyncSession, username: str) -> User | None:
     """Look a User up case-insensitively, matching the unique index."""
     return await session.scalar(select(User).where(func.lower(User.username) == username.lower()))
