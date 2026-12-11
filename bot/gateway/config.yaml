@@ -9,6 +9,26 @@
 # docker-compose.yml passes OPENAI_API_KEY through from the repo's .env.
 
 model_list:
+  # The one BOT_DECIDER_MODEL points at. Measured on a midgame position, ranking
+  # sixteen pieces: ~1.5s, against ~24s for gpt-5.6-terra, ~31s for
+  # gpt-6.1-terra and ~42s for gpt-5.6-luna. A Move costs two calls and the Bot
+  # waits for both, so this is the difference between a watchable Game and a
+  # minute a Move. It is also the cheapest of them.
+  #
+  # It stands where o4-mini would have: OpenAI has deprecated o4-mini and the
+  # API refuses it outright, so it is not an option however it is configured.
+  - model_name: gpt-5.4-mini
+    litellm_params:
+      model: openai/gpt-5.4-mini
+      api_key: os.environ/OPENAI_API_KEY
+
+  # OpenAI's own named replacement for o4-mini. Kept because it is the official
+  # answer, though it measured ~16x slower than gpt-5.4-mini here.
+  - model_name: gpt-5.6-terra
+    litellm_params:
+      model: openai/gpt-5.6-terra
+      api_key: os.environ/OPENAI_API_KEY
+
   - model_name: gpt-6.1-terra
     litellm_params:
       model: openai/gpt-6.1-terra
