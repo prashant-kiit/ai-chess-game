@@ -9,6 +9,7 @@
 import type { Page } from "playwright";
 
 import type { Config } from "./config.ts";
+import { Fatal } from "./fatal.ts";
 import { log } from "./log.ts";
 import * as bell from "./page/bell.ts";
 import * as header from "./page/header.ts";
@@ -33,6 +34,11 @@ export async function logInAndPlay(page: Page, config: Config): Promise<void> {
 
   if (await lobby.isResumable(page)) {
     if (await resumeAndPlay(page, config)) return;
+  } else if (config.expectGameInProgress) {
+    // `make bot-resume` asserted there was one. Settling into the lobby would
+    // look like a successful resume and leave the operator watching a Bot that
+    // is not in the Game they thought it was.
+    throw new Fatal("expected a game in progress, found none");
   } else {
     log("no game in progress");
   }

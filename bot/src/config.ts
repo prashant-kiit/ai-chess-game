@@ -23,6 +23,10 @@ export type Config = {
   slowMoMs: number;
   /** The pause before each Move, so a Game is watchable rather than a blur. */
   moveDelayMs: number;
+  /** Refuse to settle into the lobby at the first login: there is supposed to
+   *  be a Game In Progress to walk back into, and `make bot-resume` is the
+   *  claim that there is. Off for `make bot-login`, which asserts nothing. */
+  expectGameInProgress: boolean;
 };
 
 /** Read the config, or throw with the name of what is missing. */
@@ -38,6 +42,9 @@ export function readConfig(): Config {
     headful: (env.BOT_HEADFUL ?? "true") !== "false",
     slowMoMs: numberFrom(env, "BOT_SLOWMO_MS", 150),
     moveDelayMs: numberFrom(env, "BOT_MOVE_DELAY_MS", 1000),
+    // `1` is what `make bot-resume` sets. Off, `0` and `false` are all off, so
+    // a shell that exports the name empty does not turn the assertion on.
+    expectGameInProgress: !["", "0", "false"].includes(env.BOT_EXPECT_GAME ?? ""),
   };
 }
 

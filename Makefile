@@ -74,3 +74,44 @@ clean: ## Stop containers and remove orphans
 
 nuke: ## Stop everything and DELETE the database volume
 	$(COMPOSE) down -v --remove-orphans
+
+# --- throwaway: delete with bot/ ---
+# The Playwright Bot (bot/). Deleting this block and bot/ leaves a working
+# Makefile: nothing above it refers to anything below.
+#
+# bot-login and bot-resume run on the host, not in a container — a headful
+# browser needs a display. Only seed-bot goes through the backend container.
+
+.PHONY: seed-bot bot-deps bot-login bot-logout bot-resume
+
+BOT_DIR := bot
+BOT_PID := $(BOT_DIR)/.run/bot.pid
+
+seed-bot: ## Create the Bot's user from the BOT_* block of .env
+	$(COMPOSE) exec backend python -m scripts.seed_bot
+
+# No `## `, so `make help` keeps to the four targets a person types. Neither
+# line needs a guard above it: npm is skipped when node_modules is there, and
+# `playwright install` is a sub-second no-op once Chromium is in the per-user
+# cache — which is not under node_modules, so testing for that would skip the
+# install on a tree that has the dependencies and not the browser.
+bot-deps:
+	@test -d $(BOT_DIR)/node_modules || (cd $(BOT_DIR) && npm install)
+	@cd $(BOT_DIR) && npx playwright install chromium
+
+bot-login: bot-deps ## Run the Bot in the foreground: watch it play, Ctrl-C to disconnect
+	cd $(BOT_DIR) && npm start
+
+bot-logout: ## Log the Bot out through the UI (SIGTERM to the recorded pid)
+	@pid=$$(cat $(BOT_PID) 2>/dev/null); \
+	if [ -z "$$pid" ]; then \
+		echo "no pidfile at $(BOT_PID) — nothing to log out"; exit 0; \
+	fi; \
+	if ! kill -0 "$$pid" 2>/dev/null; then \
+		echo "stale pidfile: no process $$pid — nothing to log out"; exit 0; \
+	fi; \
+	kill "$$pid"; \
+	echo "SIGTERM to $$pid — it clicks Log out, waits for /login, then exits"
+
+bot-resume: bot-deps ## Like bot-login, but fail if no game is in progress
+	cd $(BOT_DIR) && BOT_EXPECT_GAME=1 npm start

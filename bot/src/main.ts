@@ -1,8 +1,10 @@
-/** The Bot's lifecycle: the lock, the browser, and the only way it ever stops.
+/** The Bot's lifecycle: the lock, the browser, and the ways it ever stops.
  *
- * Nothing ends this process but a signal. Every other failure is a retry,
- * because the Bot never Resigns and never logs itself out, so there is no
- * failure it is allowed to give up on (`spec.md#never-giving-up`).
+ * A signal is one, and every failure of the app is a retry, because the Bot
+ * never Resigns and never logs itself out (`spec.md#never-giving-up`). The one
+ * exception is a `Fatal`: not the app failing but the operator's premise being
+ * wrong, which a retry could only hide. `make bot-resume` is the only thing
+ * that states such a premise.
  */
 
 import { writeFile } from "node:fs/promises";
@@ -11,6 +13,7 @@ import { type Browser, type Page, chromium } from "playwright";
 
 import { logInAndPlay } from "./bot.ts";
 import { readConfig } from "./config.ts";
+import { Fatal } from "./fatal.ts";
 import { log } from "./log.ts";
 import { logOut } from "./page/header.ts";
 import { sleep } from "./page/waits.ts";
@@ -93,10 +96,20 @@ async function main(): Promise<void> {
   });
 
   let backoff = FIRST_BACKOFF_MS;
+  // One-shot, not an invariant of every login. `make bot-resume` asserts about
+  // the Game that was in progress when it was typed; a Bot that resumed that
+  // Game, played it out and was disowned an hour later must not then fail for
+  // finding no Game — it did what was asked.
+  let expectGameInProgress = config.expectGameInProgress;
 
   for (;;) {
     try {
-      await logInAndPlay(page, config);
+      await logInAndPlay(page, { ...config, expectGameInProgress });
+      expectGameInProgress = false;
+      // The logout handler navigates to `/login` itself, which the watching
+      // loop sees as the credential going. Returning quietly keeps a logout
+      // from reporting itself as a refusal on its way out.
+      if (stopping) return;
       // Returned, so the app put the Bot back on `/login`: the server has
       // stopped accepting the credential. Logging in again is the retry.
       log("credential refused, logging in again");
@@ -108,6 +121,12 @@ async function main(): Promise<void> {
       backoff = FIRST_BACKOFF_MS;
     } catch (error) {
       if (stopping) return;
+      // The operator's premise was wrong, not the app's behaviour. Say the one
+      // line and go, non-zero, because a retry would only re-establish it.
+      if (error instanceof Fatal) {
+        stopping = true;
+        return quit(browser, release, error.message);
+      }
       log(`unexpected: ${oneLine(error)}`);
       await preserve(page);
     }
@@ -116,6 +135,21 @@ async function main(): Promise<void> {
     await sleep(backoff);
     backoff = Math.min(backoff * 2, MAX_BACKOFF_MS);
   }
+}
+
+/** Close the browser without logging out, say why, and exit non-zero.
+ *
+ * Deliberately not a logout: the Bot is giving up on a premise, and whatever
+ * state the Game is in is state the operator is about to go and look at.
+ */
+async function quit(browser: Browser, release: () => void, reason: string): Promise<never> {
+  log(reason);
+  try {
+    await browser.close();
+  } finally {
+    release();
+  }
+  process.exit(1);
 }
 
 /** Log out the way a person does, then close the browser.

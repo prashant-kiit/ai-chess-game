@@ -41,10 +41,19 @@ cd bot && npm start
 A browser window opens, logs in, and sits in the lobby. **Invite** it from
 another browser and it plays. `Ctrl-C` stops it — see *Stopping it* below.
 
-The `make seed-bot`, `make bot-login`, `make bot-logout` and `make bot-resume`
-targets that wrap all of this are
-[issue 03](../.scratch/playwright-bot/issues/03-make-targets.md) and are not in
-the `Makefile` yet.
+The make targets wrap all of it, from the repo root. They install `bot/`'s
+dependencies and Chromium on first use, and they are the throwaway block at the
+end of the root `Makefile`:
+
+| Target | Does |
+| --- | --- |
+| `make seed-bot` | creates the Bot's **User**, in the backend container |
+| `make bot-login` | runs the Bot in the foreground, on the host |
+| `make bot-logout` | `SIGTERM` to `bot/.run/bot.pid` — it clicks **Log out** and exits |
+| `make bot-resume` | `bot-login`, asserting a **Game** In Progress was found |
+
+`bot-logout` with no pidfile, or a stale one, says so and exits zero: logging
+out something that is not running is not an error.
 
 ## Config
 
@@ -56,11 +65,20 @@ the block and the defaults. A value in the environment overrides the file, so
 `BOT_USERNAME` and `BOT_PASSWORD` have no defaults and the Bot refuses to start
 without them.
 
+`BOT_EXPECT_GAME=1`, which is the only difference `make bot-resume` makes, is a
+per-run flag rather than config, so it is not in `.env.example`. With it set,
+finding no "Back to your game" link logs `expected a game in progress, found
+none` and exits non-zero instead of settling into the lobby.
+
 ## Stopping it
 
-`SIGTERM` is the only thing that ends the process, and the only thing that logs
-out. The handler clicks **Log out** in the header and waits for `/login` before
-closing the browser, because logging out is a UI act.
+`SIGTERM` is the only thing that logs out, and the only thing that ends a
+running Bot. The handler clicks **Log out** in the header and waits for
+`/login` before closing the browser, because logging out is a UI act.
+
+(The one other exit is a premise that was wrong before the Bot ever got going:
+`BOT_EXPECT_GAME=1` with no **Game** In Progress, below. It closes the browser
+without logging out and exits non-zero.)
 
 `Ctrl-C` (`SIGINT`) closes the browser *without* logging out. That is a
 disconnect, which [ADR-0007](../docs/adr/0007-disconnecting-does-not-forfeit-a-game.md)
@@ -80,6 +98,7 @@ would only displace each other's socket.
 | `src/play.ts` | inside a **Game**: **Turns**, random **Moves**, the **Result** |
 | `src/page/` | one module per thing the Bot reads or does on the page. **Every selector in the Bot is in here** — nothing above this layer knows a class name. |
 | `src/reading.ts` | the two readings with reasoning in them, and the only tests |
+| `src/fatal.ts` | the one failure that is not retried: a wrong premise |
 | `src/config.ts` | the `BOT_*` block |
 | `.run/` | pidfile, screenshots and page dumps. Gitignored. |
 
