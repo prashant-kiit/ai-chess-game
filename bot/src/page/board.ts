@@ -81,6 +81,18 @@ export async function backToLobby(page: Page): Promise<void> {
   await page.waitForURL("**/lobby", { timeout: CAUSED });
 }
 
+/** Whether the screen is showing Check.
+ *
+ * `Game.tsx` renders `.game-check` beside the turn indicator, and only for the
+ * side to move — which, when the Bot is asked, is the Bot. So this says "we
+ * are in check" and never the Opponent. Read for the Decider's benefit: it is
+ * the one thing about the Position the page says out loud that the placement
+ * does not.
+ */
+export async function inCheck(page: Page): Promise<boolean> {
+  return (await page.locator(".game-check").count()) > 0;
+}
+
 /** Whether the Opponent is shown as offline, so the log can say so once. */
 export async function opponentOffline(page: Page): Promise<boolean> {
   return (await page.locator(".game-banner").count()) > 0;

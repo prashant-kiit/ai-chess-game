@@ -6,12 +6,15 @@
 
 import type { Page } from "playwright";
 
+import type { Decider } from "./decider/index.ts";
+import { Transient } from "./decider/openai.ts";
+import { Unusable } from "./decider/parse.ts";
+import { boardView } from "./decider/view.ts";
 import { log } from "./log.ts";
 import * as board from "./page/board.ts";
 import * as header from "./page/header.ts";
 import { waitForLoginScreen } from "./page/login.ts";
 import { CAUSED, PATIENCE, firstOf, isTimeout, sleep } from "./page/waits.ts";
-import { pick, shuffled } from "./random.ts";
 import { type Colour, describeResult, litDestinations } from "./reading.ts";
 
 /** How a Game stopped being the Bot's concern. */
@@ -46,12 +49,26 @@ const MOVE_REVERTS_IN = 2_000;
  */
 const NOTHING_LIT_PAUSE_MS = 3_000;
 
+/** How long to leave a Decider alone that could not answer.
+ *
+ * Only the OpenAI Decider ever does this. It has already retried a few times
+ * by the time it gives up on one Move, so the Turn comes back here — which is
+ * the only place watching for the Game ending, the socket being displaced and
+ * the credential going. Round the loop, pause, ask again: forever, and never
+ * a random Move (`.scratch/llm-decider/spec.md#exactly-one-decider`).
+ */
+const DECIDER_PAUSE_MS = 5_000;
+
 /** Play until the Game is no longer the Bot's to play.
  *
  * It never Resigns: the Resign button is not named anywhere under `page/`, so
  * there is no code path to it. Every failure in here is a retry instead.
  */
-export async function playGame(page: Page, moveDelayMs: number): Promise<GameOutcome> {
+export async function playGame(
+  page: Page,
+  moveDelayMs: number,
+  decider: Decider,
+): Promise<GameOutcome> {
   await board.waitForBoard(page);
   const own = await board.colour(page);
   log(`game ${board.gameId(page)} as ${own}`);
@@ -101,7 +118,19 @@ export async function playGame(page: Page, moveDelayMs: number): Promise<GameOut
 
     await sleep(moveDelayMs);
 
-    if (await playRandomMove(page, own)) {
+    let played: boolean;
+    try {
+      played = await playMove(page, own, decider);
+    } catch (error) {
+      // The Decider could not answer. Not a failure of the app, and not a
+      // reason to choose some other way: wait, then ask it again.
+      if (!(error instanceof Transient || error instanceof Unusable)) throw error;
+      log(`decider gave up on this move (${error.message}), asking again`);
+      await sleep(DECIDER_PAUSE_MS);
+      continue;
+    }
+
+    if (played) {
       saidNothingLit = false;
       continue;
     }
@@ -114,22 +143,29 @@ export async function playGame(page: Page, moveDelayMs: number): Promise<GameOut
   }
 }
 
-/** Play one random Move. False if no own piece lit anything up.
+/** Play one Move, the way the Decider says. False if no own piece lit anything
+ *  up, which is the board having nothing to offer rather than the Decider
+ *  having nothing to say.
  *
- * **The pick is uniform over pieces, not over legal Moves.** A pawn with one
- * Move is as likely to be chosen as a queen with twenty, so this is not a
- * uniform random player and must not be read as one. Making it uniform would
- * mean selecting all sixteen pieces and reading the board after each before
- * choosing anything, which is sixteen times the clicking for a fairness no
- * test here needs.
+ * Two questions, because the Bot does not know the legal Moves until it has
+ * clicked something: the Decider ranks our pieces from the placement alone,
+ * and then chooses among the squares the app lit up for the first of them that
+ * could be picked up. So the ranking may be wrong about which pieces can move
+ * and costs one attempt when it is, and the destination is always legal because
+ * those are the only squares offered.
+ *
+ * Whatever the Decider is, this walk is the same one `playRandomMove` did; the
+ * only difference is who decided the order.
  */
-async function playRandomMove(page: Page, own: Colour): Promise<boolean> {
+async function playMove(page: Page, own: Colour, decider: Decider): Promise<boolean> {
   const resting = await board.readSquares(page);
   const before = board.styles(resting);
+  const candidates = board.ownPieceSquares(resting, own);
+  if (candidates.length === 0) return false;
 
-  // A random order, so a piece with nowhere to go costs one attempt rather
-  // than biasing every later Move towards whatever comes first on the board.
-  for (const from of shuffled(board.ownPieceSquares(resting, own))) {
+  const view = boardView(resting, own, await board.inCheck(page));
+
+  for (const from of await decider.pieces(view, candidates)) {
     await board.clickSquare(page, from);
 
     // The click has landed but React may not have drawn its consequences yet,
@@ -146,7 +182,18 @@ async function playRandomMove(page: Page, own: Colour): Promise<boolean> {
       continue;
     }
 
-    const to = pick(destinations);
+    let to: string;
+    try {
+      to = await decider.destination(view, from, destinations);
+    } catch (error) {
+      // Put the piece back down before handing the Turn back. A Decider that
+      // cannot answer leaves this piece selected otherwise, and the next pass
+      // would diff against a board that is already lit — reading the fading
+      // highlights of this piece as destinations for the next one.
+      await board.clickSquare(page, from);
+      throw error;
+    }
+
     await board.clickSquare(page, to);
     // Five characters, not four, when a pawn reached the last rank: the
     // promotion is part of the Move, which is why the piece is on the end of

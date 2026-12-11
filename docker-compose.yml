@@ -54,5 +54,37 @@ services:
       # Anonymous volume keeps the image's install from being shadowed by the host's.
       - /app/node_modules
 
+  # --- throwaway: delete with bot/ ---
+  # The Bot's Decider gateway. Behind a profile, so `docker compose up` starts
+  # the three services it always did; `docker compose --profile llm up -d
+  # litellm` (or `make gateway-up`) adds this one.
+  #
+  # It exists so the Bot knows no provider: it speaks OpenAI-compatible HTTP to
+  # one address, and `bot/gateway/config.yaml` decides what is behind it.
+  litellm:
+    image: ghcr.io/berriai/litellm:main-stable
+    profiles: ["llm"]
+    command: ["--config", "/app/config.yaml", "--port", "4000"]
+    environment:
+      # Passed through empty rather than defaulted, the way BOT_PASSWORD is, so
+      # a missing key fails here with a 401 the Bot reports — not silently.
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      # LiteLLM refuses to boot without one: an unauthenticated proxy holding a
+      # provider key, published on a host port, is an open relay to that key.
+      # BOT_DECIDER_KEY must hold the same value — that is what the Bot sends.
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-}
+    ports:
+      # Published because the Bot runs on the host, not in this network.
+      - "4000:4000"
+    volumes:
+      - ./bot/gateway/config.yaml:/app/config.yaml:ro
+    healthcheck:
+      # The unauthenticated one, so a gateway with no master key is still
+      # reportable as healthy.
+      test: ["CMD-SHELL", "curl -fsS http://localhost:4000/health/liveliness || exit 1"]
+      interval: 5s
+      retries: 10
+  # --- end throwaway ---
+
 volumes:
   pgdata:

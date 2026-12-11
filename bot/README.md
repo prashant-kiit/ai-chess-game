@@ -1,9 +1,10 @@
 # bot
 
 A **Bot** that plays as a second **User** by driving the real UI in a headful
-browser. It logs in, waits for an **Invite**, always **Accepts**, plays random
-legal **Moves** on its **Turn**, and goes back to watching when the **Game** is
-**Finished**.
+browser. It logs in, waits for an **Invite**, always **Accepts**, plays legal
+**Moves** on its **Turn**, and goes back to watching when the **Game** is
+**Finished**. How it chooses a **Move** is its **Decider**: random by default,
+or an LLM — see *Deciders* below.
 
 Throwaway: the whole thing deletes with `rm -rf bot/`. The spec is
 [`.scratch/playwright-bot/spec.md`](../.scratch/playwright-bot/spec.md).
@@ -51,6 +52,8 @@ end of the root `Makefile`:
 | `make bot-login` | runs the Bot in the foreground, on the host |
 | `make bot-logout` | `SIGTERM` to `bot/.run/bot.pid` — it clicks **Log out** and exits |
 | `make bot-resume` | `bot-login`, asserting a **Game** In Progress was found |
+| `make gateway-up` | starts the **Decider** gateway, for the LLM **Decider** |
+| `make bot-login-llm` | `bot-login` with the LLM **Decider** instead of random |
 
 `bot-logout` with no pidfile, or a stale one, says so and exits zero: logging
 out something that is not running is not an error.
@@ -63,12 +66,61 @@ the block and the defaults. A value in the environment overrides the file, so
 `BOT_HEADFUL=false npm start` works without editing anything.
 
 `BOT_USERNAME` and `BOT_PASSWORD` have no defaults and the Bot refuses to start
-without them.
+without them. `BOT_DECIDER_BASE_URL` and `BOT_DECIDER_MODEL` have none either,
+but are only required when `BOT_DECIDER` is not `random` — a missing model with
+the LLM selected refuses to start rather than failing at the first **Move**.
+`OPENAI_API_KEY` is read by the gateway container and never by the Bot, and
+`LITELLM_MASTER_KEY` is the gateway's own key — it refuses to boot without one,
+since it holds a provider key behind a published port. `BOT_DECIDER_KEY` must
+hold that same value, because it is what the Bot sends.
 
 `BOT_EXPECT_GAME=1`, which is the only difference `make bot-resume` makes, is a
 per-run flag rather than config, so it is not in `.env.example`. With it set,
 finding no "Back to your game" link logs `expected a game in progress, found
 none` and exits non-zero instead of settling into the lobby.
+
+## Deciders
+
+A **Decider** is what the Bot consults to choose its **Move**. `BOT_DECIDER`
+names it, and **exactly one is active for a run**:
+
+| `BOT_DECIDER` | Chooses by |
+| --- | --- |
+| `random` (default) | shuffling its own pieces and picking a lit square |
+| `openai` | asking an LLM through a gateway, twice: rank the pieces, then choose a destination |
+
+There is **no fallback**. With `openai` selected, a gateway that is down means
+the Bot waits and keeps asking — it never answers with a random **Move**. A
+Decider that fell back would make every run a mixture nobody chose, and the
+question the LLM is here to answer would be answered by that mixture.
+
+No **Decider** can play an illegal **Move**: the second question only ever
+offers squares the app has lit up, so legality stays with the app and the
+server ([ADR-0002](../docs/adr/0002-server-authoritative-chess-rules.md)),
+exactly as before.
+
+What a **Decider** is shown is `BoardView`: where the pieces stand, which
+**Colour** it is, and whether the screen says **Check**. **It is not a
+Position.** Castling rights, en passant availability, the clocks and the move
+history are not rendered anywhere, and reading the app's store is the one thing
+the Bot may not do — so the prompt says those are unknown rather than letting
+the model assume a whole **Position**.
+
+```sh
+make gateway-up        # once, with OPENAI_API_KEY in .env
+make bot-login-llm
+```
+
+`bot-login-llm` does not start the gateway for you. If it is not there, the Bot
+says so and exits non-zero rather than retrying an address that is wrong.
+
+### Adding one
+
+`bot/src/decider/` — a file implementing `Decider` (`pieces` and
+`destination`), plus one line in `decider/index.ts`. Nothing else moves. A
+different model or provider is not even that: it is an entry in
+`bot/gateway/config.yaml`, because the Bot only speaks OpenAI-compatible HTTP
+to one address and knows no provider's name.
 
 ## Stopping it
 
@@ -95,7 +147,9 @@ would only displace each other's socket.
 | --- | --- |
 | `src/main.ts` | the lifecycle: lock, browser, signal handlers, retry with backoff |
 | `src/bot.ts` | log in, resume-or-watch, accept, play, repeat |
-| `src/play.ts` | inside a **Game**: **Turns**, random **Moves**, the **Result** |
+| `src/play.ts` | inside a **Game**: **Turns**, **Moves**, the **Result** |
+| `src/decider/` | the **Deciders** and the registry. Knows no selectors. |
+| `gateway/` | the LiteLLM config the `llm` compose profile mounts |
 | `src/page/` | one module per thing the Bot reads or does on the page. **Every selector in the Bot is in here** — nothing above this layer knows a class name. |
 | `src/reading.ts` | the two readings with reasoning in them, and the only tests |
 | `src/fatal.ts` | the one failure that is not retried: a wrong premise |
@@ -111,11 +165,16 @@ devDependencies, and neither is loaded at run time.
 
 ## Things that look like bugs and are not
 
-- **The random pick is biased.** It is uniform over *pieces*, not over legal
-  **Moves**: a pawn with one Move is as likely to be chosen as a queen with
-  twenty. This is not a uniform random player. Making it one would mean
-  selecting all sixteen pieces and reading the board after each before choosing
-  anything.
+- **The random pick is biased.** The random **Decider** is uniform over
+  *pieces*, not over legal **Moves**: a pawn with one Move is as likely to be
+  chosen as a queen with twenty. This is not a uniform random player. Making it
+  one would mean selecting all sixteen pieces and reading the board after each
+  before choosing anything.
+- **The LLM is asked twice per Move, and its first answer is a ranking.** It
+  cannot see which pieces have legal **Moves** — nothing in the Bot can, until
+  a piece is clicked — so it ranks all of them and the Bot takes the first that
+  lights something up. A ranking that leads with a pinned knight costs one
+  attempt, not a stalled **Turn**, and the walk is still the LLM's order.
 - **Destinations are read off the paint.** The Bot clicks a piece and diffs
   the inline style of all 64 squares. The app already knows the legal Moves and
   highlights them; a `chess.js` in here would be a second rules engine to keep

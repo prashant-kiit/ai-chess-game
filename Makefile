@@ -82,7 +82,7 @@ nuke: ## Stop everything and DELETE the database volume
 # bot-login and bot-resume run on the host, not in a container — a headful
 # browser needs a display. Only seed-bot goes through the backend container.
 
-.PHONY: seed-bot bot-deps bot-login bot-logout bot-resume
+.PHONY: seed-bot bot-deps bot-login bot-logout bot-resume gateway-up gateway-down bot-login-llm
 
 BOT_DIR := bot
 BOT_PID := $(BOT_DIR)/.run/bot.pid
@@ -115,3 +115,16 @@ bot-logout: ## Log the Bot out through the UI (SIGTERM to the recorded pid)
 
 bot-resume: bot-deps ## Like bot-login, but fail if no game is in progress
 	cd $(BOT_DIR) && BOT_EXPECT_GAME=1 npm start
+
+gateway-up: ## Start the Bot's Decider gateway (needed by bot-login-llm)
+	$(COMPOSE) --profile llm up -d litellm
+
+# No `## `: the pair above is what a person types, and compose stops it anyway.
+gateway-down:
+	$(COMPOSE) --profile llm stop litellm
+
+# Deliberately does not start the gateway. A Bot that silently booted a
+# container would be harder to reason about than one that says the gateway is
+# not there and exits — which is what it does.
+bot-login-llm: bot-deps ## Run the Bot with the LLM Decider instead of random
+	cd $(BOT_DIR) && BOT_DECIDER=openai npm start

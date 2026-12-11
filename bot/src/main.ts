@@ -13,6 +13,7 @@ import { type Browser, type Page, chromium } from "playwright";
 
 import { logInAndPlay } from "./bot.ts";
 import { readConfig } from "./config.ts";
+import { deciderFrom } from "./decider/index.ts";
 import { Fatal } from "./fatal.ts";
 import { log } from "./log.ts";
 import { logOut } from "./page/header.ts";
@@ -37,6 +38,12 @@ try {
 
 async function main(): Promise<void> {
   const config = readConfig();
+
+  // Before the browser too: a BOT_DECIDER nobody implements, or an LLM with no
+  // model named, is the operator's mistake and is cheaper to say now than at
+  // the first Move several minutes into a Game.
+  const decider = deciderFrom(config);
+  log(`decider ${decider.name}${config.decider.kind === "random" ? "" : ` via ${config.decider.baseUrl}`}`);
 
   // Before the browser: a second Bot on one account would only displace this
   // one's socket, and refusing to start is cheaper than opening a window to
@@ -104,7 +111,7 @@ async function main(): Promise<void> {
 
   for (;;) {
     try {
-      await logInAndPlay(page, { ...config, expectGameInProgress });
+      await logInAndPlay(page, { ...config, expectGameInProgress }, decider);
       expectGameInProgress = false;
       // The logout handler navigates to `/login` itself, which the watching
       // loop sees as the credential going. Returning quietly keeps a logout

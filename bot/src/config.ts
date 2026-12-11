@@ -9,8 +9,30 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { DECIDER_NAMES } from "./decider/index.ts";
+
 /** Where `.env` is: the repo root, two levels up from `bot/src/`. */
 const DOTENV = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", ".env");
+
+/** Which Decider to consult, and what it needs to reach a gateway.
+ *
+ * `kind` is the only field the random Decider reads. The rest are the gateway's
+ * address and are required only when `kind` is not `random`: a Bot asked for an
+ * LLM with no model named would otherwise fail at the first Move, several
+ * minutes after the mistake was made.
+ */
+export type DeciderConfig = {
+  /** A name from the registry in `decider/index.ts`. */
+  kind: string;
+  /** An OpenAI-compatible base, ending in `/v1`. The Bot knows no provider. */
+  baseUrl: string;
+  model: string;
+  /** The **gateway's** key, not a provider's — empty for a local gateway, and
+   *  then no `Authorization` header is sent at all. The provider's key lives in
+   *  the gateway's own environment and the Bot never sees it. */
+  key: string;
+  timeoutMs: number;
+};
 
 export type Config = {
   username: string;
@@ -27,6 +49,8 @@ export type Config = {
    *  be a Game In Progress to walk back into, and `make bot-resume` is the
    *  claim that there is. Off for `make bot-login`, which asserts nothing. */
   expectGameInProgress: boolean;
+  /** How this run chooses its Moves. Exactly one, never two. */
+  decider: DeciderConfig;
 };
 
 /** Read the config, or throw with the name of what is missing. */
@@ -45,6 +69,37 @@ export function readConfig(): Config {
     // `1` is what `make bot-resume` sets. Off, `0` and `false` are all off, so
     // a shell that exports the name empty does not turn the assertion on.
     expectGameInProgress: !["", "0", "false"].includes(env.BOT_EXPECT_GAME ?? ""),
+    decider: readDecider(env),
+  };
+}
+
+/** The `BOT_DECIDER*` block.
+ *
+ * `random` by default, so an untouched `.env` is the Bot that was here before
+ * any of this. A name that is not in the registry is refused with the names
+ * that are — a `BOT_DECIDER=opanai` that quietly fell back to random would be a
+ * run that answered a question nobody asked.
+ */
+function readDecider(env: Record<string, string | undefined>): DeciderConfig {
+  const kind = env.BOT_DECIDER ?? "random";
+  if (!DECIDER_NAMES.includes(kind)) {
+    throw new Error(`BOT_DECIDER is not one of ${DECIDER_NAMES.join(", ")}: ${kind}`);
+  }
+
+  // The random Decider reaches no gateway, so demanding an address for it would
+  // make every existing `.env` invalid for nothing.
+  const needsGateway = kind !== "random";
+
+  return {
+    kind,
+    baseUrl: trimSlash(
+      needsGateway ? required(env, "BOT_DECIDER_BASE_URL") : env.BOT_DECIDER_BASE_URL ?? "",
+    ),
+    model: needsGateway ? required(env, "BOT_DECIDER_MODEL") : env.BOT_DECIDER_MODEL ?? "",
+    // No default and no complaint: a local gateway wants no key, and a remote
+    // one saying 401 names itself more clearly than a guess here could.
+    key: env.BOT_DECIDER_KEY ?? "",
+    timeoutMs: numberFrom(env, "BOT_DECIDER_TIMEOUT_MS", 20_000),
   };
 }
 

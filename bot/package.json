@@ -6,7 +6,7 @@
   "description": "A Playwright Bot that plays as a second User through the real UI. Throwaway — delete with bot/.",
   "scripts": {
     "start": "tsx src/main.ts",
-    "test": "tsx --test src/*.test.ts",
+    "test": "tsx --test src/*.test.ts src/decider/*.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

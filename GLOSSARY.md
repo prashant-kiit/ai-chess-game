@@ -34,7 +34,11 @@ _Avoid_: Logged in, signed in, active, available
 
 **Bot**:
 A program that plays as one **User** by driving the real UI in a browser. A Bot is not a kind of User and holds no privilege a User lacks: it logs in through the login screen, becomes **Online** by the same socket, and becomes a **Player** the same way a person does. Nothing server-side knows a Bot from anyone else.
-_Avoid_: AI, engine, agent, robot, computer player, opponent
+_Avoid_: AI, engine, agent, robot, computer player, opponent — a Bot is a program driving a UI, and those words name its **Decider**, never the Bot itself.
+
+**Decider**:
+What a **Bot** consults to choose its **Move** — the random one, an LLM reached through a gateway, or anything later. Exactly one Decider is active for a run, and it is the only thing that chooses: a Decider never defers to another. A Decider chooses among **Moves** the app has already shown to be legal, so it is never the authority on legality.
+_Avoid_: inference layer, strategy, policy, brain, move selector
 
 ### Invites
 

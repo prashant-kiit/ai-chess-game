@@ -9,6 +9,7 @@
 import type { Page } from "playwright";
 
 import type { Config } from "./config.ts";
+import type { Decider } from "./decider/index.ts";
 import { Fatal } from "./fatal.ts";
 import { log } from "./log.ts";
 import * as bell from "./page/bell.ts";
@@ -23,7 +24,7 @@ import { playGame } from "./play.ts";
  * The caller logs in again, with backoff. It is the one failure this function
  * does not retry itself, because retrying it is the one that needs a pause.
  */
-export async function logInAndPlay(page: Page, config: Config): Promise<void> {
+export async function logInAndPlay(page: Page, config: Config, decider: Decider): Promise<void> {
   await logIn(page, config.appUrl, config.username, config.password);
   log(`logged in as ${config.username}`);
 
@@ -33,7 +34,7 @@ export async function logInAndPlay(page: Page, config: Config): Promise<void> {
   await lobby.waitUntilConnected(page);
 
   if (await lobby.isResumable(page)) {
-    if (await resumeAndPlay(page, config)) return;
+    if (await resumeAndPlay(page, config, decider)) return;
   } else if (config.expectGameInProgress) {
     // `make bot-resume` asserted there was one. Settling into the lobby would
     // look like a successful resume and leave the operator watching a Bot that
@@ -66,7 +67,7 @@ export async function logInAndPlay(page: Page, config: Config): Promise<void> {
     }
 
     if (what === "resume") {
-      if (await resumeAndPlay(page, config)) return;
+      if (await resumeAndPlay(page, config, decider)) return;
       continue;
     }
 
@@ -83,7 +84,7 @@ export async function logInAndPlay(page: Page, config: Config): Promise<void> {
     // `invite:resolved` moves both Players into the Game, so the Bot waits to
     // arrive rather than navigating itself.
     await page.waitForURL("**/game/**", { timeout: CAUSED });
-    if ((await playGame(page, config.moveDelayMs)) === "unauthenticated") return;
+    if ((await playGame(page, config.moveDelayMs, decider)) === "unauthenticated") return;
   }
 }
 
@@ -93,8 +94,8 @@ export async function logInAndPlay(page: Page, config: Config): Promise<void> {
  * Both the startup check and the watching loop do exactly this, so it is said
  * once: the resume path is deliberately not a second way to play a Game.
  */
-async function resumeAndPlay(page: Page, config: Config): Promise<boolean> {
+async function resumeAndPlay(page: Page, config: Config, decider: Decider): Promise<boolean> {
   log("game in progress, resuming");
   await lobby.resume(page);
-  return (await playGame(page, config.moveDelayMs)) === "unauthenticated";
+  return (await playGame(page, config.moveDelayMs, decider)) === "unauthenticated";
 }

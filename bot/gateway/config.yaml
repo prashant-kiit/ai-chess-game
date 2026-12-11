@@ -1,0 +1,37 @@
+# The Bot's Decider gateway. Throwaway — delete with bot/.
+#
+# This file is the extension point. A new model, or a different provider
+# entirely, is an entry here: the Bot only ever speaks OpenAI-compatible HTTP
+# to BOT_DECIDER_BASE_URL and knows no provider's name. Point BOT_DECIDER_MODEL
+# at whichever model_name you want and restart the gateway — no Bot change.
+#
+# Keys are read from the gateway's own environment, never the Bot's.
+# docker-compose.yml passes OPENAI_API_KEY through from the repo's .env.
+
+model_list:
+  - model_name: gpt-6.1-terra
+    litellm_params:
+      model: openai/gpt-6.1-terra
+      api_key: os.environ/OPENAI_API_KEY
+
+  # A second OpenAI model, for a Bot you want to play better than cheaply.
+  - model_name: gpt-6.2-astra
+    litellm_params:
+      model: openai/gpt-6.2-astra
+      api_key: os.environ/OPENAI_API_KEY
+
+  # Anything else goes here the same way — another provider's models, or a
+  # local Ollama — and the Bot cannot tell the difference. For example:
+  #
+  # - model_name: local-llama
+  #   litellm_params:
+  #     model: ollama/llama3
+  #     api_base: http://host.docker.internal:11434
+
+litellm_settings:
+  # The Bot asks the same question twice when a Move is retried, and a cached
+  # answer would make the retry pointless.
+  cache: false
+  # One line per request in `docker compose logs litellm`, which is how you see
+  # what the Decider was actually asked.
+  set_verbose: false
