@@ -1,0 +1,119 @@
+# bot
+
+A **Bot** that plays as a second **User** by driving the real UI in a headful
+browser. It logs in, waits for an **Invite**, always **Accepts**, plays random
+legal **Moves** on its **Turn**, and goes back to watching when the **Game** is
+**Finished**.
+
+Throwaway: the whole thing deletes with `rm -rf bot/`. The spec is
+[`.scratch/playwright-bot/spec.md`](../.scratch/playwright-bot/spec.md).
+
+## It only ever uses the UI
+
+No `POST /api/auth/login`, no WebSocket client of its own, no database read, no
+reading or writing `localStorage`, no script injected into the app's stores.
+Every fact the Bot acts on is read off the rendered page, and everything it
+does, it does by clicking what a person clicks.
+
+That is the entire point. A Bot that shortcut the API would stop being a second
+real **Player** and would stop exercising the thing under test. The same reason
+gives it a **fresh browser context on every start**: a persistent profile would
+keep `chess.token`, `RedirectIfAuthed` would skip `/login`, and the login screen
+would never be exercised again.
+
+## Running it
+
+The Bot runs on the host, not in a container — headful needs a display.
+
+```sh
+cd bot
+npm install
+npx playwright install chromium   # once
+```
+
+Then, with `docker compose up` running and the Bot's **User** seeded:
+
+```sh
+docker compose exec backend python -m scripts.seed_bot   # once, from the repo root
+cd bot && npm start
+```
+
+A browser window opens, logs in, and sits in the lobby. **Invite** it from
+another browser and it plays. `Ctrl-C` stops it — see *Stopping it* below.
+
+The `make seed-bot`, `make bot-login`, `make bot-logout` and `make bot-resume`
+targets that wrap all of this are
+[issue 03](../.scratch/playwright-bot/issues/03-make-targets.md) and are not in
+the `Makefile` yet.
+
+## Config
+
+The `BOT_*` block of the repo's `.env`, which `make seed-bot` reads too, so the
+seeded credentials and the login credentials cannot drift. `.env.example` has
+the block and the defaults. A value in the environment overrides the file, so
+`BOT_HEADFUL=false npm start` works without editing anything.
+
+`BOT_USERNAME` and `BOT_PASSWORD` have no defaults and the Bot refuses to start
+without them.
+
+## Stopping it
+
+`SIGTERM` is the only thing that ends the process, and the only thing that logs
+out. The handler clicks **Log out** in the header and waits for `/login` before
+closing the browser, because logging out is a UI act.
+
+`Ctrl-C` (`SIGINT`) closes the browser *without* logging out. That is a
+disconnect, which [ADR-0007](../docs/adr/0007-disconnecting-does-not-forfeit-a-game.md)
+makes a different thing: the **Game** stays In Progress, and starting the Bot
+again walks back into it.
+
+`bot/.run/bot.pid` doubles as a lock. A second start refuses with
+`bot already running (pid N)` while that pid is alive — two Bots on one account
+would only displace each other's socket.
+
+## Layout
+
+| Path | Contents |
+| --- | --- |
+| `src/main.ts` | the lifecycle: lock, browser, signal handlers, retry with backoff |
+| `src/bot.ts` | log in, resume-or-watch, accept, play, repeat |
+| `src/play.ts` | inside a **Game**: **Turns**, random **Moves**, the **Result** |
+| `src/page/` | one module per thing the Bot reads or does on the page. **Every selector in the Bot is in here** — nothing above this layer knows a class name. |
+| `src/reading.ts` | the two readings with reasoning in them, and the only tests |
+| `src/config.ts` | the `BOT_*` block |
+| `.run/` | pidfile, screenshots and page dumps. Gitignored. |
+
+There is no build: `npm start` is `tsx src/main.ts`, which strips the types and
+runs. `npm run typecheck` is `tsc --noEmit` and emits nothing. There is no
+`@playwright/test` either — this is a daemon, and a test runner's timeouts are
+the opposite of what it needs. `npm test` runs the two pure readings under
+`node:test`, which is built in. `typescript` and `@types/node` are the only
+devDependencies, and neither is loaded at run time.
+
+## Things that look like bugs and are not
+
+- **The random pick is biased.** It is uniform over *pieces*, not over legal
+  **Moves**: a pawn with one Move is as likely to be chosen as a queen with
+  twenty. This is not a uniform random player. Making it one would mean
+  selecting all sixteen pieces and reading the board after each before choosing
+  anything.
+- **Destinations are read off the paint.** The Bot clicks a piece and diffs
+  the inline style of all 64 squares. The app already knows the legal Moves and
+  highlights them; a `chess.js` in here would be a second rules engine to keep
+  in step with the first, and the server is the authority over both
+  ([ADR-0002](../docs/adr/0002-server-authoritative-chess-rules.md)).
+- **The paint is not on `[data-square]`.** `react-chessboard` v5 puts the
+  `squareStyles` it is given on a `<div>` *inside* the square, so the square's
+  own `style` never changes and reading it sees a board that looks like it is
+  refusing to be clicked. `src/page/board.ts` reads `:scope > div` instead. It
+  is a diff and not a test for "has a style" for the same kind of reason: every
+  square carries `width: 100%; height: 100%` before anything is selected.
+- **Waiting for an Invite and waiting for a Turn never time out.** Nobody may
+  Invite the Bot for hours and an **Opponent** may be offline; the Game simply
+  waits (ADR-0007). Short timeouts apply only to what the Bot itself just
+  caused: the login form, a click landing, a navigation it triggered.
+- **An Invite that arrives mid-Game is ignored.** The Bot does not look at the
+  bell until the Game is over, and there is no queue — by then that Invite may
+  have been **Cancelled**. Accepted behaviour, not a thing to work around.
+- **It never Rejects and never Resigns.** Neither button is named anywhere
+  under `src/page/`, so no code path can reach one.

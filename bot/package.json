@@ -1,0 +1,20 @@
+{
+  "name": "bot",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "A Playwright Bot that plays as a second User through the real UI. Throwaway — delete with bot/.",
+  "scripts": {
+    "start": "tsx src/main.ts",
+    "test": "tsx --test src/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "playwright": "^1.57.0",
+    "tsx": "^4.21.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.19.0",
+    "typescript": "~5.9.3"
+  }
+}

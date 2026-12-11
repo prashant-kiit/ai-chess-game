@@ -1,0 +1,22 @@
+{
+  // Type checking only. `npm start` runs `tsx`, which strips types and never
+  // reads this file, so there is no build and no emit — see `README.md`.
+  "compilerOptions": {
+    "target": "ES2023",
+    "lib": ["ES2023"],
+    "module": "Preserve",
+    "moduleResolution": "bundler",
+    "types": ["node"],
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "verbatimModuleSyntax": true,
+    // `tsx` and Node both resolve the real file, so imports name it: `./x.ts`,
+    // not the `./x.js` that never exists here.
+    "allowImportingTsExtensions": true
+  },
+  "include": ["src"]
+}
