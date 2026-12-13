@@ -12,76 +12,32 @@ would test the transport twenty times over and the rules once. One terminal
 Position is played end to end, to prove the two halves are wired together.
 """
 
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
-from dataclasses import dataclass
-from typing import Any
+from datetime import datetime
 
 import pytest
 from httpx import AsyncClient
 
 from app.models import INITIAL_FEN
-from tests.conftest import OnlineUser, RegisterUser, WsConnect, online
+from tests.conftest import (
+    FakeTime,
+    OnlineUser,
+    Players,
+    RegisterUser,
+    WsConnect,
+    active_game,
+    online,
+    pair_up,
+    started,
+)
 
 # Fool's mate: the shortest Game there is. White opens the diagonal to h4 and
 # Black's queen arrives on it. Four Plies, played as (uci, san) pairs.
 FOOLS_MATE = [("f2f3", "f3"), ("e7e5", "e5"), ("g2g4", "g4"), ("d8h4", "Qh4#")]
 
-
-@dataclass
-class Players:
-    """Two Players in a Game, each on their own socket, Colours known.
-
-    The Colour is a coin flip (ADR-0006), so it is read back from the server
-    rather than assumed — and read from `GET /api/games/active`, which is this
-    ticket's own answer to the question.
-    """
-
-    white: OnlineUser
-    black: OnlineUser
-    game_id: str
-
-    def mover(self, ply: int) -> tuple[OnlineUser, OnlineUser]:
-        """Whose Turn Ply `ply` is, and whose it is not. White has the odd ones."""
-        return (self.white, self.black) if ply % 2 else (self.black, self.white)
-
-    async def play(self, ply: int, uci: str, ref: str | None = None) -> dict[str, Any]:
-        """Send Ply `ply` from the Player whose Turn it is, and read both copies.
-
-        Returns the `game:move` payload, having asserted that both Players were
-        sent the same one — fan-out to *both* sides is the whole point of the
-        frame, so no test gets to forget to check it.
-        """
-        mover, waiting = self.mover(ply)
-        await mover.send("game:move", ref=ref, game_id=self.game_id, ply=ply, uci=uci)
-        acked = await mover.expect("game:move")
-        pushed = await waiting.expect("game:move")
-        assert acked["ref"] == ref
-        assert pushed["ref"] is None
-        assert acked["data"] == pushed["data"]
-        payload: dict[str, Any] = acked["data"]
-        return payload
-
-    async def both_told_it_ended(
-        self, ended_by: OnlineUser, ref: str | None = None
-    ) -> dict[str, Any]:
-        """The `game:ended` each Player is sent, asserted to be the same one."""
-        acked = await ended_by.expect("game:ended")
-        other = self.white if ended_by is self.black else self.black
-        pushed = await other.expect("game:ended")
-        assert acked["ref"] == ref
-        assert pushed["ref"] is None
-        assert acked["data"] == pushed["data"]
-        payload: dict[str, Any] = acked["data"]
-        return payload
-
-
-async def active_game(player: OnlineUser) -> dict[str, Any] | None:
-    """`GET /api/games/active` for this Player — the server's own account."""
-    response = await player.user.client.get("/api/games/active")
-    assert response.status_code == 200, response.text
-    state: dict[str, Any] | None = response.json()
-    return state
+# Each Player's Clock at the start, in milliseconds — the `APP_GAME_MINUTES`
+# default of thirty minutes, written out rather than read from the setting so
+# the expectation is independent of the code under test.
+FULL_MS = 30 * 60 * 1000
 
 
 async def untouched(players: Players, ply: int = 0, fen: str = INITIAL_FEN) -> None:
@@ -98,47 +54,27 @@ async def untouched(players: Players, ply: int = 0, fen: str = INITIAL_FEN) -> N
         assert (state["ply"], state["fen"]) == (ply, fen)
 
 
-async def pair_up(inviter: OnlineUser, invitee: OnlineUser) -> Players:
-    """These two Users through invite and accept, into a Game at the opening.
-
-    The real flow rather than a `games` row inserted behind the app's back: a
-    Game that was never Invited into being is not a Game any client can reach.
-    """
-    await inviter.send("invite:send", invitee_id=str(invitee.user.id))
-    invite = await inviter.expect("invite:sent")
-    await invitee.expect("invite:received")
-    await invitee.send("invite:accept", invite_id=invite["data"]["id"])
-    await invitee.expect("invite:resolved")
-    await inviter.expect("invite:resolved")
-
-    state = await active_game(inviter)
-    assert state is not None, "accepting an Invite starts a Game — ADR-0006"
-    white, black = (inviter, invitee) if state["colour"] == "white" else (invitee, inviter)
-    return Players(white=white, black=black, game_id=state["game_id"])
-
-
-@asynccontextmanager
-async def started(register_user: RegisterUser, ws_connect: WsConnect) -> AsyncIterator[Players]:
-    """Two fresh Users, Online and in a Game together."""
-    async with online(register_user, ws_connect) as (one, two):
-        yield await pair_up(one, two)
-
-
 async def test_a_legal_move_appends_one_ply_and_reaches_both_players(
-    register_user: RegisterUser, ws_connect: WsConnect
+    register_user: RegisterUser, ws_connect: WsConnect, fake_time: FakeTime
 ) -> None:
     async with started(register_user, ws_connect) as players:
         # `play` asserts the fan-out itself: the mover's copy carries their
         # `ref`, the Opponent's is an unsolicited push, and the `data` is one
         # and the same.
+        fake_time.advance(seconds=15)
         played = await players.play(1, "e2e4", ref="r1")
 
+        # The Clocks ride the same frame — `spec.md#the-protocol`. White has
+        # paid for the fifteen seconds they took; Black has paid for nothing.
+        assert datetime.fromisoformat(played.pop("now")) == fake_time.at
         assert played == {
             "game_id": players.game_id,
             "ply": 1,
             "uci": "e2e4",
             "san": "e4",
             "fen": "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1",
+            "white_ms": FULL_MS - 15_000,
+            "black_ms": FULL_MS,
         }
         # And the server's own account of the Game agrees with what it sent.
         assert played["fen"] != INITIAL_FEN
@@ -333,7 +269,10 @@ async def test_resigning_a_game_you_are_not_playing_is_refused(
 
 
 async def test_reconnecting_mid_game_resyncs_the_board(
-    register_user: RegisterUser, ws_connect: WsConnect, monkeypatch: pytest.MonkeyPatch
+    register_user: RegisterUser,
+    ws_connect: WsConnect,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_time: FakeTime,
 ) -> None:
     """A disconnect is not a loss — ADR-0007.
 
@@ -365,6 +304,9 @@ async def test_reconnecting_mid_game_resyncs_the_board(
 
     assert back["data"] == {"id": str(white_user.id), "username": white_user.username}
     assert resumed["ref"] is None, "nobody asked for it; the server pushed it"
+    # Clocks included: a Player who dropped is owed the time as it stands, and
+    # time has not moved here because the test's clock is frozen.
+    assert datetime.fromisoformat(resumed["data"].pop("now")) == fake_time.at
     assert resumed["data"] == {
         "game_id": players.game_id,
         "fen": played["fen"],
@@ -375,6 +317,8 @@ async def test_reconnecting_mid_game_resyncs_the_board(
         "termination": None,
         "opponent": {"id": str(black.user.id), "username": black.user.username},
         "opponent_online": True,
+        "white_ms": FULL_MS,
+        "black_ms": FULL_MS,
     }
 
 
@@ -397,3 +341,95 @@ async def test_the_active_game_needs_authentication(client: AsyncClient) -> None
     response = await client.get("/api/games/active")
 
     assert response.status_code == 401
+
+
+async def test_a_move_sent_after_the_clock_emptied_is_refused(
+    register_user: RegisterUser, ws_connect: WsConnect, fake_time: FakeTime
+) -> None:
+    """White's Clock starts with the Game, so White can lose without moving.
+
+    Nothing is appended and the Game is over: the refusal and the ending arrive
+    together — ADR-0009.
+    """
+    async with started(register_user, ws_connect) as players:
+        fake_time.advance(minutes=31)
+
+        await players.white.send("game:move", ref="r1", game_id=players.game_id, ply=1, uci="e2e4")
+
+        await players.white.expect_error("timed_out", ref="r1")
+        ended = await players.both_told_it_ended(players.white, ref="r1")
+        assert ended == {
+            "game_id": players.game_id,
+            "result": "black_won",
+            "termination": "timeout",
+            "fen": INITIAL_FEN,
+        }
+        for player in (players.white, players.black):
+            assert await active_game(player) is None
+
+
+async def test_a_mating_move_sent_late_is_refused_all_the_same(
+    register_user: RegisterUser, ws_connect: WsConnect, fake_time: FakeTime
+) -> None:
+    """The Clock is checked before legality, so the mate never lands — ADR-0009."""
+    async with started(register_user, ws_connect) as players:
+        for ply, (uci, _) in enumerate(FOOLS_MATE[:-1], start=1):
+            await players.play(ply, uci)
+
+        # Black's Clock has been running since White's third Ply landed.
+        fake_time.advance(minutes=31)
+        mate = FOOLS_MATE[-1][0]
+        await players.black.send("game:move", ref="r4", game_id=players.game_id, ply=4, uci=mate)
+
+        await players.black.expect_error("timed_out", ref="r4")
+        ended = await players.both_told_it_ended(players.black, ref="r4")
+        assert ended["result"] == "white_won"
+        assert ended["termination"] == "timeout"
+
+
+async def test_resigning_after_the_clock_emptied_is_recorded_as_the_timeout(
+    register_user: RegisterUser, ws_connect: WsConnect, fake_time: FakeTime
+) -> None:
+    """Both hand the Game to the Opponent, but only one of them happened."""
+    async with started(register_user, ws_connect) as players:
+        fake_time.advance(minutes=31)
+
+        await players.white.send("game:resign", ref="r1", game_id=players.game_id)
+
+        await players.white.expect_error("timed_out", ref="r1")
+        ended = await players.both_told_it_ended(players.white, ref="r1")
+        assert ended["termination"] == "timeout"
+
+
+async def test_resigning_to_a_player_who_is_out_of_time_ends_it_on_time(
+    register_user: RegisterUser, ws_connect: WsConnect, fake_time: FakeTime
+) -> None:
+    """The Clock gate reads the Turn's Clock, which may be the Opponent's.
+
+    Black concedes while White, who is to move, has already run out. The Game
+    ended on time at an instant that had passed before the Resignation was
+    sent, so that is what it ended by — and Black, who tried to concede, wins.
+    A Resignation honoured here would let a Player give away a Game they had
+    already won, on the strength of how long the server took to notice.
+    """
+    async with started(register_user, ws_connect) as players:
+        fake_time.advance(minutes=31)
+
+        await players.black.send("game:resign", ref="r1", game_id=players.game_id)
+
+        await players.black.expect_error("timed_out", ref="r1")
+        ended = await players.both_told_it_ended(players.black, ref="r1")
+        assert ended["termination"] == "timeout"
+        assert ended["result"] == "black_won", "White's Clock emptied, so Black has it"
+
+
+async def test_a_move_made_with_time_to_spare_is_unaffected(
+    register_user: RegisterUser, ws_connect: WsConnect, fake_time: FakeTime
+) -> None:
+    async with started(register_user, ws_connect) as players:
+        fake_time.advance(minutes=29, seconds=59)
+
+        played = await players.play(1, "e2e4", ref="r1")
+
+        assert played["ply"] == 1
+        assert await active_game(players.white) is not None

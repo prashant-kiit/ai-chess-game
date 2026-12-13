@@ -2,7 +2,7 @@ import enum
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, String
+from sqlalchemy import DateTime, ForeignKey, Integer, String
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -39,11 +39,17 @@ class GameResult(enum.StrEnum):
 
 
 class Termination(enum.StrEnum):
-    """What produced a Game's Result."""
+    """What produced a Game's Result.
+
+    TIMEOUT is the one member no Position and no Player produces: a Clock
+    reaching zero is the absence of a Move, so it is written by a timer or by
+    the check that runs ahead of the next Move — ADR-0008.
+    """
 
     CHECKMATE = "checkmate"
     STALEMATE = "stalemate"
     RESIGNATION = "resignation"
+    TIMEOUT = "timeout"
     INSUFFICIENT_MATERIAL = "insufficient_material"
     FIFTY_MOVE = "fifty_move"
 
@@ -66,6 +72,12 @@ class Game(UuidPrimaryKey, CreatedAt, Base):
     # Denormalised cache of the latest moves.fen_after. The Move log wins any
     # disagreement — see docs/adr/0003-append-only-move-log.md.
     fen: Mapped[str] = mapped_column(String(FEN_LENGTH), nullable=False)
+    # The two Clocks, cached. A cache in exactly the sense `fen` above is one:
+    # `app/services/clocks.py` can replay both from the Move log, and the log
+    # wins any disagreement (ADR-0003). Written in the same transaction as the
+    # Move that spent the time.
+    white_ms_remaining: Mapped[int] = mapped_column(Integer, nullable=False)
+    black_ms_remaining: Mapped[int] = mapped_column(Integer, nullable=False)
     status: Mapped[GameStatus] = mapped_column(
         pg_enum(GameStatus, "game_status"), nullable=False, default=GameStatus.IN_PROGRESS
     )
@@ -89,6 +101,14 @@ class Game(UuidPrimaryKey, CreatedAt, Base):
         if user_id == self.black_player_id:
             return Colour.BLACK
         return None
+
+    def player_of(self, colour: Colour) -> uuid.UUID:
+        """Which User plays this side — `colour_of` asked the other way round.
+
+        The pair of them are the whole of what a Colour means in this schema:
+        a Player's Colour is which of the two columns names them.
+        """
+        return self.white_player_id if colour is Colour.WHITE else self.black_player_id
 
     def opponent_of(self, user_id: uuid.UUID) -> uuid.UUID:
         """The other Player — GLOSSARY.md, *Opponent*.

@@ -17,6 +17,7 @@ import { Chessboard, type ChessboardOptions } from "react-chessboard";
 import { Link, Navigate, useParams } from "react-router-dom";
 
 import type { Colour, GameResult, GameStateData, Termination } from "../api/ws";
+import { Clock } from "../components/Clock";
 import { asSquare, destinationsFrom, inCheck, sideToMove, type Square } from "../position";
 import { useAuthStore } from "../store/auth";
 import { useAuthority, useGameStore, usePaintedFen } from "../store/game";
@@ -43,6 +44,10 @@ const TERMINATIONS: Record<Termination, string> = {
   checkmate: "checkmate",
   stalemate: "stalemate",
   resignation: "resignation",
+  // Never read: a Timeout is announced by whose Clock ran out, not as
+  // "you won by timeout" — see `describeResult`. Here so that the record goes
+  // on covering every Termination.
+  timeout: "time",
   insufficient_material: "insufficient material",
   fifty_move: "the fifty-move rule",
 };
@@ -119,6 +124,11 @@ function GameScreen({ game }: GameScreenProps) {
   const fen = painted ?? game.fen;
   const frozen = game.status === "finished";
   const myTurn = !frozen && sideToMove(fen) === game.colour;
+  // Read off the painted Position too, so a Player's own Clock stops the
+  // instant they move rather than when the ack comes back. The numbers are
+  // still the server's; only which of them is draining is read from here.
+  const mine = game.colour === "white" ? game.white_ms : game.black_ms;
+  const theirs = game.colour === "white" ? game.black_ms : game.white_ms;
   // A Move already in flight blocks further input: two optimistic Moves cannot
   // be rolled back independently, so the second must not be made.
   const canMove = myTurn && painted === null && promoting === null;
@@ -195,9 +205,18 @@ function GameScreen({ game }: GameScreenProps) {
         <div className="game-players">
           <span className="game-player">
             {me?.username ?? "You"} <span className="game-colour">({game.colour})</span>
+            <Clock ms={mine} reading={game.now} running={myTurn} label="Your clock" />
           </span>
           <span className="game-versus">vs</span>
-          <span className="game-player">{game.opponent.username}</span>
+          <span className="game-player">
+            {game.opponent.username}
+            <Clock
+              ms={theirs}
+              reading={game.now}
+              running={!frozen && !myTurn}
+              label={`${game.opponent.username}'s clock`}
+            />
+          </span>
         </div>
 
         {!frozen && (
@@ -264,7 +283,9 @@ function GameScreen({ game }: GameScreenProps) {
 
       {frozen && (
         <div className="game-ending" role="status">
-          <p className="game-result">{describeResult(game.result, game.termination, game.colour)}</p>
+          <p className="game-result">
+            {describeResult(game.result, game.termination, game.colour, game.opponent.username)}
+          </p>
           {/* No rematch: `spec.md#scope` puts it out of scope, and a Game is
               brought into being by an Invite and nothing else (ADR-0006). */}
           <Link to="/lobby" className="button-primary">
@@ -334,11 +355,16 @@ function describeResult(
   result: GameResult | null,
   termination: Termination | null,
   colour: Colour,
+  opponent: string,
 ): string {
   if (result === null || termination === null) return "The game is over.";
+  const won = result === (colour === "white" ? "white_won" : "black_won");
+  // A Timeout is named by whose Clock emptied rather than by what it cost
+  // them: "you won by time" reads as though winning were the Termination.
+  if (termination === "timeout") {
+    return won ? `${opponent} ran out of time` : "You ran out of time";
+  }
   const by = TERMINATIONS[termination];
   if (result === "draw") return `Draw by ${by}`;
-  return result === (colour === "white" ? "white_won" : "black_won")
-    ? `You won by ${by}`
-    : `You lost by ${by}`;
+  return won ? `You won by ${by}` : `You lost by ${by}`;
 }

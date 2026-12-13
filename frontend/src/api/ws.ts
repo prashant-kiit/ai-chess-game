@@ -67,6 +67,7 @@ export type Termination =
   | "checkmate"
   | "stalemate"
   | "resignation"
+  | "timeout"
   | "insufficient_material"
   | "fifty_move";
 
@@ -88,9 +89,22 @@ export type GameStateData = {
   result: GameResult | null;
   termination: Termination | null;
   opponent: User;
-  /** Whether the Opponent has a live connection right now. A Game waits for a
-   *  Player who has gone (ADR-0007), so this drives a banner and nothing else. */
+  /** Whether the Opponent has a live connection right now. The Game waits for
+   *  a Player who has gone (ADR-0007) — but their Clock does not, so this
+   *  drives a banner and nothing else. */
   opponent_online: boolean;
+  /** White's Clock in milliseconds, as of `now`. */
+  white_ms: number;
+  /** Black's Clock in milliseconds, as of `now`. */
+  black_ms: number;
+  /** The server's own stamp for the two Clocks above, ISO 8601.
+   *
+   * The client counts down from these between frames and is corrected by every
+   * frame that carries them. The server remains the only timekeeper
+   * (ADR-0008): a countdown that reaches zero here declares nothing and waits
+   * for `game:ended`.
+   */
+  now: string;
 };
 
 /** One Ply, as it landed. Both Players are sent the same payload. */
@@ -101,6 +115,13 @@ export type GameMoveData = {
   san: string;
   /** The Position after the Move, so a client can resync without replaying. */
   fen: string;
+  /** White's Clock in milliseconds, as this Move left it. */
+  white_ms: number;
+  /** Black's Clock in milliseconds, as this Move left it. */
+  black_ms: number;
+  /** When the Move was played, ISO 8601 — which is also the instant the
+   *  Opponent's Clock started running. */
+  now: string;
 };
 
 /** How a Game finished. The board freezes — see `GLOSSARY.md`, *Finished*.

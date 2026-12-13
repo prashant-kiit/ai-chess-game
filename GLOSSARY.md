@@ -13,6 +13,7 @@ One name per concept, everywhere: prose, types, database columns, API fields, We
 | `games.fen`, `moves.fen_after` | a **Position** | FEN is one of several ways to write a Position down |
 | `moves.uci` | a **Move**, as the client sent it | UCI and SAN are two encodings of the same Move |
 | `moves.san` | the same **Move**, for display | |
+| `games.white_ms_remaining`, `games.black_ms_remaining` | a **Clock** | milliseconds is one way to write a Clock down |
 
 Everywhere else the glossary term is the name: `status` holds a **Status**, `ply` a **Ply**, `result` a **Result**, `termination` a **Termination**. Prose always says **Position** and **Move** — never "the FEN" or "the UCI".
 
@@ -85,7 +86,7 @@ Which phase of its life a **Game** or an **Invite** is in. A Game is **In Progre
 _Avoid_: State, phase, stage, condition
 
 **In Progress**:
-A **Game** that has begun and not yet ended. Exactly one **Player** holds the **Turn**. At most one Game per **User** is In Progress, and a **Player** going offline does not change it.
+A **Game** that has begun and not yet ended. Exactly one **Player** holds the **Turn**. At most one Game per **User** is In Progress, and a **Player** going offline does not change it — their **Clock** goes on spending.
 _Avoid_: Active, live, ongoing, open, current
 
 **Finished**:
@@ -116,6 +117,10 @@ _Avoid_: Go, round, move
 One **Player**'s single legal action carrying a **Game** from one **Position** to the next. Only legal actions are Moves — an illegal attempt never becomes one.
 _Avoid_: Play, action, step, turn
 
+**Clock**:
+The time a **Player** has left in which to make all their remaining **Moves**, spent only while they hold the **Turn**. Every **Player** starts with the same amount and a Clock never gains time.
+_Avoid_: Timer, time bank, time left, budget, time control
+
 **Ply**:
 The ordinal position of a **Move** within its **Game**, counting from one. A Game's Moves form an unbroken sequence of Plies. Not the same as a chess move number, which covers two Plies — one per **Colour**.
 _Avoid_: Move number, turn number, index, sequence number
@@ -127,9 +132,13 @@ How a **Game** ended for its **Players**: white wins, black wins, or draw.
 _Avoid_: Outcome, score, winner
 
 **Termination**:
-What produced a **Game**'s **Result** — checkmate, stalemate, **Resignation**, insufficient material, or the fifty-move rule.
+What produced a **Game**'s **Result** — checkmate, stalemate, **Resignation**, **Timeout**, insufficient material, or the fifty-move rule.
 _Avoid_: Reason, end condition, game over
 
 **Resignation**:
-A **Player**'s deliberate act of conceding a **Game**, giving the **Result** to their **Opponent**. The only way a Player may leave a Game before a **Termination** by rule; no Game is ever lost by disconnecting or by elapsed time.
-_Avoid_: Forfeit, quit, abandon, timeout, walkover
+A **Player**'s deliberate act of conceding a **Game**, giving the **Result** to their **Opponent**. Always a choice, which is what distinguishes it from a **Timeout**; no Game is ever lost by disconnecting.
+_Avoid_: Forfeit, quit, abandon, walkover
+
+**Timeout**:
+The **Termination** in which a **Player**'s **Clock** reached zero, giving the **Result** to their **Opponent**. Nobody claims it and nobody has to be watching: it happens the moment the Clock empties, whether or not either **Player** is **Online**.
+_Avoid_: Flag, flag fall, time forfeit, expiry, loss on time, abandonment

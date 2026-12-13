@@ -16,6 +16,11 @@ class Settings(BaseSettings):
     port: int = 8000
     cors_origins: list[str] = ["http://localhost:5173"]
     database_url: str = "postgresql+asyncpg://chess:chess@localhost:5432/chess"
+    # Each Player's Clock, in minutes — ADR-0008. Minutes because that is what a
+    # person sets; `app/services/clocks.py` converts once. A Game in flight
+    # keeps the Clocks it started with, so changing this affects Games created
+    # afterwards and no other.
+    game_minutes: int = Field(default=30, gt=0)
     jwt_secret: str = Field(
         default="dev-only-insecure-secret-replace-me-in-production",
         min_length=JWT_SECRET_MIN_LENGTH,

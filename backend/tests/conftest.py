@@ -9,7 +9,8 @@ import asyncio
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -29,10 +30,14 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from alembic import command
+from app import db
 from app.config import settings
 from app.db import get_session
 from app.main import app
 from app.models import Game, GameStatus, User
+from app.services import clocks, time_source
+from app.ws import clocks as ws_clocks
+from app.ws.clocks import scheduler
 from app.ws.registry import registry
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
@@ -153,6 +158,10 @@ async def unshared_sessions(
     try:
         yield factory
     finally:
+        # Before the TRUNCATE, and awaited: a Clock timer released by this test
+        # may still be holding row locks on its own connection, and dropping
+        # the tables underneath it deadlocks against them.
+        await scheduler.drain()
         async with db_engine.begin() as connection:
             await connection.execute(text("TRUNCATE moves, invites, games, users"))
 
@@ -228,6 +237,85 @@ def _empty_registry() -> Iterator[None]:
     registry.clear()
     yield
     registry.clear()
+
+
+@pytest.fixture(autouse=True)
+def _disarm_timers() -> Iterator[None]:
+    """No Clock timer outlives the test that armed it.
+
+    Process-global for the same reason the registry is (ADR-0005). A timer left
+    behind is a task sleeping until a deadline half an hour away, holding a
+    session the next test is about to roll back underneath it.
+    """
+    scheduler.forget_all()
+    yield
+    scheduler.forget_all()
+
+
+@dataclass
+class FakeTime:
+    """The instant `time_source.now()` reports, under the test's control.
+
+    Starts at the real now rather than at an arbitrary epoch: the database
+    still stamps its own rows with `now()`, and a fake clock a decade away from
+    the database's would make every gap nonsense. From there the test moves it
+    by hand — see `app/services/time_source.py` for why nothing is measured
+    against real elapsed time.
+    """
+
+    at: datetime = field(default_factory=lambda: datetime.now(UTC))
+
+    def advance(self, **delta: float) -> None:
+        """Move time forward — `advance(minutes=31)`."""
+        self.at += timedelta(**delta)
+
+
+@pytest.fixture
+def fake_time(monkeypatch: pytest.MonkeyPatch) -> FakeTime:
+    """Freeze the application's clock and hand the test the handle."""
+    time = FakeTime()
+    monkeypatch.setattr(time_source, "now", lambda: time.at)
+    return time
+
+
+@pytest.fixture
+def release_timers(
+    monkeypatch: pytest.MonkeyPatch, db_engine: AsyncEngine
+) -> Iterator[Callable[[], None]]:
+    """Hold every Clock timer at its sleep, and hand the test the release.
+
+    Two substitutions, both needed before a timer can be tested at all:
+
+    - the sleep becomes a wait on an Event, so a timer armed for a deadline
+      half an hour away is parked rather than slept through. Calling the
+      returned function hands out one wake, to the timer parked now or to the
+      next one to park, which is what lets a test advance `fake_time` first and
+      then let a timer go. One wake per call and not a latch: a timer that
+      finds time left sleeps again, and a latch left open would spin it.
+    - the session factory the timers open their own sessions from is pointed at
+      `test_chess`. A timer outlives the frame that armed it, so it cannot
+      borrow a connection's session — and the one in `app.db` is aimed at the
+      development database.
+
+    Pair it with `unshared_sessions`: a timer commits for real, so the test's
+    own rollback cannot be what cleans up after it.
+    """
+    # A permit per wake rather than a latch: a timer that finds time left
+    # sleeps again, and a latch left open would spin it. The permit is also
+    # waiting if the task has not reached its sleep yet, so a release never
+    # misses a timer armed a moment earlier.
+    gate = asyncio.Semaphore(0)
+
+    async def _parked_sleep(seconds: float) -> None:
+        await gate.acquire()
+
+    def _release() -> None:
+        gate.release()
+
+    monkeypatch.setattr(ws_clocks, "sleep", _parked_sleep)
+    factory = async_sessionmaker(db_engine, expire_on_commit=False, autoflush=False)
+    monkeypatch.setattr(db, "session_factory", factory)
+    yield _release
 
 
 @pytest.fixture
@@ -376,6 +464,88 @@ async def online(
         yield users
 
 
+@dataclass
+class Players:
+    """Two Players in a Game, each on their own socket, Colours known.
+
+    The Colour is a coin flip (ADR-0006), so it is read back from the server
+    rather than assumed — and read from `GET /api/games/active`, which is this
+    ticket's own answer to the question.
+    """
+
+    white: OnlineUser
+    black: OnlineUser
+    game_id: str
+
+    def mover(self, ply: int) -> tuple[OnlineUser, OnlineUser]:
+        """Whose Turn Ply `ply` is, and whose it is not. White has the odd ones."""
+        return (self.white, self.black) if ply % 2 else (self.black, self.white)
+
+    async def play(self, ply: int, uci: str, ref: str | None = None) -> dict[str, Any]:
+        """Send Ply `ply` from the Player whose Turn it is, and read both copies.
+
+        Returns the `game:move` payload, having asserted that both Players were
+        sent the same one — fan-out to *both* sides is the whole point of the
+        frame, so no test gets to forget to check it.
+        """
+        mover, waiting = self.mover(ply)
+        await mover.send("game:move", ref=ref, game_id=self.game_id, ply=ply, uci=uci)
+        acked = await mover.expect("game:move")
+        pushed = await waiting.expect("game:move")
+        assert acked["ref"] == ref
+        assert pushed["ref"] is None
+        assert acked["data"] == pushed["data"]
+        payload: dict[str, Any] = acked["data"]
+        return payload
+
+    async def both_told_it_ended(
+        self, ended_by: OnlineUser, ref: str | None = None
+    ) -> dict[str, Any]:
+        """The `game:ended` each Player is sent, asserted to be the same one."""
+        acked = await ended_by.expect("game:ended")
+        other = self.white if ended_by is self.black else self.black
+        pushed = await other.expect("game:ended")
+        assert acked["ref"] == ref
+        assert pushed["ref"] is None
+        assert acked["data"] == pushed["data"]
+        payload: dict[str, Any] = acked["data"]
+        return payload
+
+
+async def active_game(player: OnlineUser) -> dict[str, Any] | None:
+    """`GET /api/games/active` for this Player — the server's own account."""
+    response = await player.user.client.get("/api/games/active")
+    assert response.status_code == 200, response.text
+    state: dict[str, Any] | None = response.json()
+    return state
+
+
+async def pair_up(inviter: OnlineUser, invitee: OnlineUser) -> Players:
+    """These two Users through invite and accept, into a Game at the opening.
+
+    The real flow rather than a `games` row inserted behind the app's back: a
+    Game that was never Invited into being is not a Game any client can reach.
+    """
+    await inviter.send("invite:send", invitee_id=str(invitee.user.id))
+    invite = await inviter.expect("invite:sent")
+    await invitee.expect("invite:received")
+    await invitee.send("invite:accept", invite_id=invite["data"]["id"])
+    await invitee.expect("invite:resolved")
+    await inviter.expect("invite:resolved")
+
+    state = await active_game(inviter)
+    assert state is not None, "accepting an Invite starts a Game — ADR-0006"
+    white, black = (inviter, invitee) if state["colour"] == "white" else (invitee, inviter)
+    return Players(white=white, black=black, game_id=state["game_id"])
+
+
+@asynccontextmanager
+async def started(register_user: RegisterUser, ws_connect: WsConnect) -> AsyncIterator[Players]:
+    """Two fresh Users, Online and in a Game together."""
+    async with online(register_user, ws_connect) as (one, two):
+        yield await pair_up(one, two)
+
+
 UserFactory = Callable[..., Awaitable[User]]
 GameFactory = Callable[..., Awaitable[Game]]
 
@@ -395,7 +565,12 @@ def user_factory(db_session: AsyncSession) -> UserFactory:
 
 @pytest.fixture
 def game_factory(db_session: AsyncSession, user_factory: UserFactory) -> GameFactory:
-    """A Game in progress between two Users, at whatever Position is given."""
+    """A Game in progress between two Users, at whatever Position is given.
+
+    Full Clocks and a `created_at` from the time source, as `invites.accept`
+    writes them: White's Clock is measured from the Game's own stamp, so a
+    Game built here under a `fake_time` has to start when that clock says.
+    """
 
     async def _make(
         white: User | None = None,
@@ -404,11 +579,15 @@ def game_factory(db_session: AsyncSession, user_factory: UserFactory) -> GameFac
     ) -> Game:
         white = white or await user_factory()
         black = black or await user_factory()
+        starting = clocks.full()
         game = Game(
             white_player_id=white.id,
             black_player_id=black.id,
             fen=fen,
             status=GameStatus.IN_PROGRESS,
+            white_ms_remaining=starting.white_ms,
+            black_ms_remaining=starting.black_ms,
+            created_at=time_source.now(),
         )
         db_session.add(game)
         await db_session.flush()

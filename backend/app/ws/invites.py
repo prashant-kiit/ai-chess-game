@@ -15,6 +15,7 @@ import uuid
 from app.models import Invite
 from app.services import invites
 from app.ws import protocol, refusals
+from app.ws.clocks import scheduler
 from app.ws.connection import Connection, Handler
 from app.ws.registry import registry
 
@@ -76,6 +77,11 @@ async def handle_accept(connection: Connection, message: protocol.InviteAcceptMe
     acceptance = await invites.accept(
         connection.session, connection.user.id, message.data.invite_id
     )
+    # White's Clock starts with the Game (ADR-0008), so the Game needs watching
+    # from the moment it exists — before either Player has done anything. Armed
+    # here and not in `app/services/invites.py`, which knows nothing about
+    # Clocks and is to go on knowing nothing about them.
+    await scheduler.arm_for(connection.session, acceptance.game.id)
     await _tell_both(connection, protocol.InviteResolved, acceptance.invite, message.ref)
 
     for superseded in acceptance.superseded:

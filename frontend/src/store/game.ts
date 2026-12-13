@@ -183,7 +183,17 @@ export const useGameStore = create<GameState>((set, get) => ({
       if (authority === null || authority.game_id !== move.game_id) return state;
       adoptions += 1;
       return {
-        authority: { ...authority, fen: move.fen, ply: move.ply },
+        authority: {
+          ...authority,
+          fen: move.fen,
+          ply: move.ply,
+          // The Clocks travel with the Move that spent them, so a Player
+          // watching their Opponent move sees both readouts corrected by the
+          // same frame that moves the piece.
+          white_ms: move.white_ms,
+          black_ms: move.black_ms,
+          now: move.now,
+        },
         // Confirmed truth, whoever made it, so the Move we painted has nothing
         // left to say: either this is it, or an `error` for it is on its way.
         painted: null,

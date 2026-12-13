@@ -52,6 +52,9 @@ GAME_FINISHED = "game_finished"
 STALE_PLY = "stale_ply"
 NOT_YOUR_TURN = "not_your_turn"
 ILLEGAL_MOVE = "illegal_move"
+# The Clock had already emptied. Unlike the rest, this one says the Game is
+# over: a `game:ended` follows it — ADR-0009.
+TIMED_OUT = "timed_out"
 
 
 class Envelope(BaseModel):
@@ -256,9 +259,16 @@ class GameStateData(BaseModel):
     result: GameResult | None = None
     termination: Termination | None = None
     opponent: User
-    # Whether the Opponent has a live connection right now. A Game waits for a
-    # Player who has gone (ADR-0007), so this drives a banner and nothing else.
+    # Whether the Opponent has a live connection right now. The Game waits for
+    # a Player who has gone (ADR-0007) — but their Clock does not, so this
+    # drives a banner and nothing else.
     opponent_online: bool
+    # Both Clocks in milliseconds, and the instant they were true at. The
+    # client counts down locally from these and is corrected by every frame
+    # that carries them; the server remains the only timekeeper (ADR-0008).
+    white_ms: int
+    black_ms: int
+    now: datetime
 
 
 class GameMoveOut(BaseModel):
@@ -270,6 +280,11 @@ class GameMoveOut(BaseModel):
     san: str
     # The Position after the Move, so a client can resync without replaying.
     fen: str
+    # Both Clocks as this Move left them, and the stamp it was played at —
+    # which is also when the Opponent's Clock started running.
+    white_ms: int
+    black_ms: int
+    now: datetime
 
 
 class GameEndedData(BaseModel):

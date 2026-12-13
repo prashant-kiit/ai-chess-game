@@ -180,8 +180,9 @@ async def _dispatch(connection: Connection, frame: Any) -> None:
     except GameRefused as exc:
         # The same, for `game:*` — but the frame also carries the server's
         # authoritative FEN, which has to be read after the refusing
-        # transaction rolled back. See `app/ws/games.py`.
-        await connection.send(await games.refusal(connection, exc, envelope.ref))
+        # transaction rolled back, and a Timeout is answered by a `game:ended`
+        # as well. Both are `games.refuse`'s to send. See `app/ws/games.py`.
+        await games.refuse(connection, exc, envelope.ref)
     except Exception:
         # The frame was well-formed and we still could not serve it. The client
         # gets an `error` it can tie to its request rather than a dead socket.

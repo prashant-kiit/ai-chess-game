@@ -17,7 +17,7 @@ import random
 import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 
 from sqlalchemy import Select, or_, select, update
 from sqlalchemy.exc import IntegrityError
@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
 from app.models import INITIAL_FEN, Game, GameStatus, Invite, InviteStatus, User
+from app.services import clocks, time_source
 from app.services.transaction import transaction
 
 # Whether a User is Online. Passed in rather than imported, because presence
@@ -133,11 +134,11 @@ async def accept(session: AsyncSession, invitee_id: uuid.UUID, invite_id: uuid.U
         # send time only spares the Inviter a pointless Invite.
         await _refuse_if_playing(session, invite.inviter, invite.invitee)
 
-        game = _new_game(invite)
+        now = _now()
+        game = _new_game(invite, now)
         session.add(game)
         await session.flush()
 
-        now = _now()
         await _resolve(session, invite, InviteStatus.ACCEPTED, now, game_id=game.id)
         superseded = await _supersede(session, invite, now)
     return Acceptance(invite=invite, game=game, superseded=superseded)
@@ -331,10 +332,18 @@ async def _supersede(session: AsyncSession, accepted: Invite, now: datetime) -> 
     return await _load_all(session, list(superseded))
 
 
-def _new_game(invite: Invite) -> Game:
+def _new_game(invite: Invite, now: datetime) -> Game:
     """A Game at the standard starting Position, Colour decided by a coin flip.
 
     Neither User chooses — see GLOSSARY.md, *Colour*, and ADR-0006.
+
+    Both Clocks start full and White's starts *running*, because White's Clock
+    starts when the Game does and not when they first Move (ADR-0008). That is
+    why `created_at` is written explicitly rather than left to the column's
+    `server_default`: it is the instant White's Clock is measured from, so it
+    has to come from the same source as every Move stamp it will be compared
+    against — `app/services/time_source.py`. Nothing else here knows that a
+    Clock exists, and nothing else here should.
     """
     inviter_is_white = random.choice((True, False))
     white, black = (
@@ -342,17 +351,25 @@ def _new_game(invite: Invite) -> Game:
         if inviter_is_white
         else (invite.invitee_id, invite.inviter_id)
     )
+    starting = clocks.full()
     return Game(
         white_player_id=white,
         black_player_id=black,
         fen=INITIAL_FEN,
         status=GameStatus.IN_PROGRESS,
+        white_ms_remaining=starting.white_ms,
+        black_ms_remaining=starting.black_ms,
+        created_at=now,
     )
 
 
 def _now() -> datetime:
-    """One resolution stamp per transition, shared by every row it resolves."""
-    return datetime.now(UTC)
+    """One resolution stamp per transition, shared by every row it resolves.
+
+    From `time_source` and not from `datetime.now`, because the same stamp also
+    starts White's Clock — see `_new_game`.
+    """
+    return time_source.now()
 
 
 async def _refuse_if_playing(session: AsyncSession, *users: User) -> None:
