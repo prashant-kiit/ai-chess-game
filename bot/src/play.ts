@@ -7,7 +7,7 @@
 import type { Page } from "playwright";
 
 import type { Decider } from "./decider/index.ts";
-import { Transient } from "./decider/openai.ts";
+import { Transient } from "./decider/llm.ts";
 import { Unusable } from "./decider/parse.ts";
 import { boardView } from "./decider/view.ts";
 import { log } from "./log.ts";

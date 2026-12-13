@@ -10,14 +10,14 @@
  */
 
 import type { Config } from "../config.ts";
-import { openAiDecider } from "./openai.ts";
+import { llmDecider } from "./llm.ts";
 import { randomDecider } from "./random.ts";
 import type { Decider } from "./types.ts";
 
 /** Every way of choosing, by the name `BOT_DECIDER` takes. */
 const DECIDERS: Record<string, (config: Config) => Decider> = {
   random: randomDecider,
-  openai: openAiDecider,
+  llm: llmDecider,
 };
 
 /** The names, for the error a wrong `BOT_DECIDER` gets. `config.ts` validates

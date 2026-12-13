@@ -127,4 +127,4 @@ gateway-down:
 # container would be harder to reason about than one that says the gateway is
 # not there and exits — which is what it does.
 bot-login-llm: bot-deps ## Run the Bot with the LLM Decider instead of random
-	cd $(BOT_DIR) && BOT_DECIDER=openai npm start
+	cd $(BOT_DIR) && BOT_DECIDER=llm npm start

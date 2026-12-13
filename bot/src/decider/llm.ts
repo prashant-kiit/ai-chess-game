@@ -57,11 +57,11 @@ export class Transient extends Error {
   override readonly name = "Transient";
 }
 
-export function openAiDecider(config: Config): Decider {
+export function llmDecider(config: Config): Decider {
   const endpoint = `${config.decider.baseUrl}/chat/completions`;
 
   return {
-    name: `openai (${config.decider.model})`,
+    name: `llm (${config.decider.model})`,
 
     async pieces(view, candidates) {
       const reply = await ask(

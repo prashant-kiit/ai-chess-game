@@ -87,9 +87,9 @@ names it, and **exactly one is active for a run**:
 | `BOT_DECIDER` | Chooses by |
 | --- | --- |
 | `random` (default) | shuffling its own pieces and picking a lit square |
-| `openai` | asking an LLM through a gateway, twice: rank the pieces, then choose a destination |
+| `llm` | asking an LLM through a gateway, twice: rank the pieces, then choose a destination |
 
-There is **no fallback**. With `openai` selected, a gateway that is down means
+There is **no fallback**. With `llm` selected, a gateway that is down means
 the Bot waits and keeps asking — it never answers with a random **Move**. A
 Decider that fell back would make every run a mixture nobody chose, and the
 question the LLM is here to answer would be answered by that mixture.

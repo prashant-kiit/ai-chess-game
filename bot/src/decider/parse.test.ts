@@ -1,6 +1,6 @@
 /** The one part of the OpenAI Decider with reasoning in it: what a reply means.
  *
- * Everything else in `openai.ts` is a POST and a header, and the gateway call
+ * Everything else in `llm.ts` is a POST and a header, and the gateway call
  * is exercised by running the Bot. No network here, and no mock gateway.
  */
 

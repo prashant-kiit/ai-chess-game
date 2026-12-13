@@ -77,7 +77,7 @@ export function readConfig(): Config {
  *
  * `random` by default, so an untouched `.env` is the Bot that was here before
  * any of this. A name that is not in the registry is refused with the names
- * that are — a `BOT_DECIDER=opanai` that quietly fell back to random would be a
+ * that are — a `BOT_DECIDER=lmm` that quietly fell back to random would be a
  * run that answered a question nobody asked.
  */
 function readDecider(env: Record<string, string | undefined>): DeciderConfig {

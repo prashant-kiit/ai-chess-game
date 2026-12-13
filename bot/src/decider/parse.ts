@@ -1,7 +1,7 @@
 /** Reading a Decider's reply, for the ones that answer over HTTP.
  *
  * Pure, and the only part of the OpenAI Decider with a test: everything else
- * in `openai.ts` is a `fetch` and a header.
+ * in `llm.ts` is a `fetch` and a header.
  *
  * Nothing here corrects a model. A square that was not offered is dropped, not
  * mapped to the nearest one that was — a Decider that invented `e9` has not
