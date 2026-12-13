@@ -82,7 +82,7 @@ nuke: ## Stop everything and DELETE the database volume
 # bot-login and bot-resume run on the host, not in a container — a headful
 # browser needs a display. Only seed-bot goes through the backend container.
 
-.PHONY: seed-bot bot-deps bot-login bot-logout bot-resume gateway-up gateway-down bot-login-llm
+.PHONY: seed-bot bot-deps bot-login bot-logout bot-resume gateway-up gateway-down bot-login-llm ollama-check
 
 BOT_DIR := bot
 BOT_PID := $(BOT_DIR)/.run/bot.pid
@@ -118,6 +118,30 @@ bot-resume: bot-deps ## Like bot-login, but fail if no game is in progress
 
 gateway-up: ## Start the Bot's Decider gateway (needed by bot-login-llm)
 	$(COMPOSE) --profile llm up -d litellm
+
+# Checks; never installs and never pulls. The same stance as bot-login-llm not
+# booting the gateway for you: a target that quietly downloaded two gigabytes
+# would be harder to reason about than one that names the command and stops.
+#
+# Reads BOT_DECIDER_MODEL out of .env, because that is the name the Bot will
+# actually ask the gateway for — checking a hardcoded one would pass while the
+# Bot asked for something that is not there.
+ollama-check: ## Check Ollama is serving the model the Decider will ask for
+	@model=$$(grep -E '^BOT_DECIDER_MODEL=' .env 2>/dev/null | tail -1 | cut -d= -f2-); \
+	model=$${model:-llama3.2:3b}; \
+	if ! curl -fsS http://localhost:11434/api/tags >/dev/null 2>&1; then \
+		echo "no Ollama on http://localhost:11434"; \
+		echo "  install:  brew install ollama"; \
+		echo "  serve:    ollama serve"; \
+		echo "  pull:     ollama pull $$model"; \
+		exit 1; \
+	fi; \
+	if ! curl -fsS http://localhost:11434/api/tags | grep -q "\"$$model\""; then \
+		echo "Ollama is up, but it is not serving $$model"; \
+		echo "  pull:     ollama pull $$model"; \
+		exit 1; \
+	fi; \
+	echo "ollama is serving $$model"
 
 # No `## `: the pair above is what a person types, and compose stops it anyway.
 gateway-down:

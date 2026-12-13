@@ -9,11 +9,43 @@
 # docker-compose.yml passes OPENAI_API_KEY through from the repo's .env.
 
 model_list:
-  # The one BOT_DECIDER_MODEL points at. Measured on a midgame position, ranking
-  # sixteen pieces: ~1.5s, against ~24s for gpt-5.6-terra, ~31s for
-  # gpt-6.1-terra and ~42s for gpt-5.6-luna. A Move costs two calls and the Bot
-  # waits for both, so this is the difference between a watchable Game and a
-  # minute a Move. It is also the cheapest of them.
+  # --- the active model: the one BOT_DECIDER_MODEL points at ---
+  #
+  # Local. Ollama serves it on the host, not in this compose network: on macOS
+  # a containerised Ollama gets no Metal and falls back to CPU inside the VM,
+  # which is the difference between a watchable Game and an unwatchable one.
+  # So the gateway reaches out of the network to the host instead.
+  #
+  # host.docker.internal is resolved by Docker Desktop (macOS, Windows). On
+  # Linux either add
+  #     extra_hosts: ["host.docker.internal:host-gateway"]
+  # to the litellm service, or point api_base at http://172.17.0.1:11434.
+  #
+  # llama3.2:3b and not a reasoning model: the Decider's whole output is
+  # {"to":"e4"}, and bot/src/decider/parse.ts rejects anything that is not bare
+  # JSON — a model that thinks out loud first fails the parse and is retried.
+  # Qwen3 is the swap-up when you want a stronger player, but it reasons by
+  # default and must be pinned quiet:
+  #
+  # - model_name: qwen3:4b
+  #   litellm_params:
+  #     model: ollama/qwen3:4b
+  #     api_base: http://host.docker.internal:11434
+  #     think: false
+  - model_name: llama3.2:3b
+    litellm_params:
+      model: ollama/llama3.2:3b
+      api_base: http://host.docker.internal:11434
+
+  # --- the hosted models: kept, but nothing points at them ---
+  #
+  # Reachable only if OPENAI_API_KEY is set, which it need not be while the
+  # active model is local. Left here because the measurements are the reason
+  # the active model is a small one, and they are worth not losing.
+
+  # Measured on a midgame position, ranking sixteen pieces: ~1.5s, against ~24s
+  # for gpt-5.6-terra, ~31s for gpt-6.1-terra and ~42s for gpt-5.6-luna. A Move
+  # costs two calls and the Bot waits for both. It is also the cheapest of them.
   #
   # It stands where o4-mini would have: OpenAI has deprecated o4-mini and the
   # API refuses it outright, so it is not an option however it is configured.
@@ -40,13 +72,9 @@ model_list:
       model: openai/gpt-6.2-astra
       api_key: os.environ/OPENAI_API_KEY
 
-  # Anything else goes here the same way — another provider's models, or a
-  # local Ollama — and the Bot cannot tell the difference. For example:
-  #
-  # - model_name: local-llama
-  #   litellm_params:
-  #     model: ollama/llama3
-  #     api_base: http://host.docker.internal:11434
+  # Anything else goes here the same way — another provider's models, another
+  # local one — and the Bot cannot tell the difference. Point
+  # BOT_DECIDER_MODEL at its model_name and restart the gateway.
 
 litellm_settings:
   # The Bot asks the same question twice when a Move is retried, and a cached

@@ -52,7 +52,8 @@ end of the root `Makefile`:
 | `make bot-login` | runs the Bot in the foreground, on the host |
 | `make bot-logout` | `SIGTERM` to `bot/.run/bot.pid` — it clicks **Log out** and exits |
 | `make bot-resume` | `bot-login`, asserting a **Game** In Progress was found |
-| `make gateway-up` | starts the **Decider** gateway, for the LLM **Decider** |
+| `make gateway-up` | starts the **Gateway**, for the LLM **Decider** |
+| `make ollama-check` | says whether Ollama is serving the model the **Gateway** will ask for |
 | `make bot-login-llm` | `bot-login` with the LLM **Decider** instead of random |
 
 `bot-logout` with no pidfile, or a stale one, says so and exits zero: logging
@@ -69,10 +70,12 @@ the block and the defaults. A value in the environment overrides the file, so
 without them. `BOT_DECIDER_BASE_URL` and `BOT_DECIDER_MODEL` have none either,
 but are only required when `BOT_DECIDER` is not `random` — a missing model with
 the LLM selected refuses to start rather than failing at the first **Move**.
-`OPENAI_API_KEY` is read by the gateway container and never by the Bot, and
-`LITELLM_MASTER_KEY` is the gateway's own key — it refuses to boot without one,
-since it holds a provider key behind a published port. `BOT_DECIDER_KEY` must
-hold that same value, because it is what the Bot sends.
+`OPENAI_API_KEY` is read by the gateway container and never by the Bot, and is
+optional while `BOT_DECIDER_MODEL` names the local model: only the hosted
+entries in `bot/gateway/config.yaml` need it, and nothing points at those.
+`LITELLM_MASTER_KEY` is the **Gateway**'s own key — it refuses to boot without
+one, since it publishes a port on the host. `BOT_DECIDER_KEY` must hold that
+same value, because it is what the Bot sends.
 
 `BOT_EXPECT_GAME=1`, which is the only difference `make bot-resume` makes, is a
 per-run flag rather than config, so it is not in `.env.example`. With it set,
@@ -107,20 +110,49 @@ the Bot may not do — so the prompt says those are unknown rather than letting
 the model assume a whole **Position**.
 
 ```sh
-make gateway-up        # once, with OPENAI_API_KEY in .env
+ollama serve &                 # once; brew install ollama if you have none
+ollama pull llama3.2:3b        # once, ~2GB
+make ollama-check              # says whether both of the above are done
+make gateway-up                # once
 make bot-login-llm
 ```
 
-`bot-login-llm` does not start the gateway for you. If it is not there, the Bot
-says so and exits non-zero rather than retrying an address that is wrong.
+`bot-login-llm` does not start the **Gateway** for you, and `ollama-check`
+installs and pulls nothing. If the **Gateway** is not there, the Bot says so
+and exits non-zero rather than retrying an address that is wrong.
+
+### The model
+
+`BOT_DECIDER_MODEL` defaults to **`llama3.2:3b`, served locally by Ollama** on
+this machine, which is why playing costs no provider key. The hosted models are
+still in `bot/gateway/config.yaml` and still work — point `BOT_DECIDER_MODEL`
+at one and set `OPENAI_API_KEY` — but nothing points at them.
+
+Ollama runs on the **host**, not as a compose service: in a container on macOS
+it gets no Metal and generates on the VM's CPU, which is slow enough to make a
+**Game** unwatchable. So the **Gateway** reaches back out to
+`host.docker.internal:11434` — see the note in `config.yaml` for Linux.
+
+The model is small and not a reasoning one on purpose. A **Decider**'s whole
+output is `{"to":"e4"}`, and `src/decider/parse.ts` takes bare JSON only — a
+model that thinks out loud in `content` fails the parse and is retried, so
+reasoning buys nothing here and costs seconds a call. It plays weakly. That is
+expected: the **Decider** is the seam, not the chess.
+
+**The first Move of a run is slow**, because Ollama is loading the model off
+disk before it answers. Later Moves are not. This is also why
+`BOT_DECIDER_TIMEOUT_MS` stays at 60s, which is far more than the local model
+needs — the timeout is sized for the slowest model the **Gateway** can route
+to, and a timeout that fires throws away a whole generation.
 
 ### Adding one
 
 `bot/src/decider/` — a file implementing `Decider` (`pieces` and
 `destination`), plus one line in `decider/index.ts`. Nothing else moves. A
 different model or provider is not even that: it is an entry in
-`bot/gateway/config.yaml`, because the Bot only speaks OpenAI-compatible HTTP
-to one address and knows no provider's name.
+`bot/gateway/config.yaml` and a `BOT_DECIDER_MODEL` pointing at it, because the
+Bot only speaks OpenAI-compatible HTTP to one address and knows no provider's
+name. The local model was added that way and changed no TypeScript.
 
 ## Stopping it
 

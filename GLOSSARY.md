@@ -37,8 +37,12 @@ A program that plays as one **User** by driving the real UI in a browser. A Bot 
 _Avoid_: AI, engine, agent, robot, computer player, opponent — a Bot is a program driving a UI, and those words name its **Decider**, never the Bot itself.
 
 **Decider**:
-What a **Bot** consults to choose its **Move** — the random one, an LLM reached through a gateway, or anything later. Exactly one Decider is active for a run, and it is the only thing that chooses: a Decider never defers to another. A Decider chooses among **Moves** the app has already shown to be legal, so it is never the authority on legality.
+What a **Bot** consults to choose its **Move** — the random one, an LLM reached through a **Gateway**, or anything later. Exactly one Decider is active for a run, and it is the only thing that chooses: a Decider never defers to another. A Decider chooses among **Moves** the app has already shown to be legal, so it is never the authority on legality.
 _Avoid_: inference layer, strategy, policy, brain, move selector
+
+**Gateway**:
+The one address a **Decider** asks when it consults an LLM. It speaks a single HTTP shape and decides for itself which model answers — a service on the same machine or a vendor's API, interchangeably. A **Bot** knows the Gateway's address and a model's name, and never a provider: which one answers cannot change the Bot.
+_Avoid_: provider, API, backend, proxy — a provider is what may sit behind a Gateway, not the Gateway itself.
 
 ### Invites
 
