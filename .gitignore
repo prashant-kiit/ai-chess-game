@@ -223,3 +223,11 @@ __marimo__/
 .streamlit/secrets.toml
 .claude/
 .scratch/
+
+# Terraform (infra/) — local state by decision: one person, one throwaway box.
+# An S3 backend is what a second person or CI would force.
+infra/.terraform/
+infra/*.tfstate
+infra/*.tfstate.*
+infra/*.tfvars
+infra/crash.log

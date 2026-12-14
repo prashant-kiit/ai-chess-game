@@ -152,3 +152,29 @@ gateway-down:
 # not there and exits — which is what it does.
 bot-login-llm: bot-deps ## Run the Bot with the LLM Decider instead of random
 	cd $(BOT_DIR) && BOT_DECIDER=llm npm start
+
+# --- infra: the ephemeral base box (infra/) ---
+#
+# Neither tf-up nor tf-down passes -auto-approve. Terraform's own prompt is the
+# only thing standing between a typo and a ~$0.29/hr instance you forgot about,
+# or a box destroyed in the middle of a session.
+.PHONY: tf-init tf-plan tf-up tf-check tf-down
+
+TF := terraform -chdir=infra
+
+tf-init: ## Initialise Terraform in infra/ (once per clone)
+	$(TF) init
+
+tf-plan: ## Show what applying would change
+	$(TF) plan
+
+tf-up: ## Create the base EC2 box, then print how to reach it
+	$(TF) apply
+	@echo
+	@$(TF) output -raw ssh_command; echo
+
+tf-check: ## Prove SSH login works and the box has the compute asked for
+	./infra/ssh-check.sh
+
+tf-down: ## Destroy the box — it costs money while it exists
+	$(TF) destroy
