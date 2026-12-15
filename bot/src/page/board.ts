@@ -1,14 +1,15 @@
-/** `/game/<id>`: the four reads of `spec.md#playing`, and clicking squares.
+/** `/game/<id>`: the reads of `spec.md#playing`, and clicking squares.
  *
- * No `data-testid` is added to the frontend for any of this. All four facts
- * come off markup the app already renders for a person, and if one of them
- * turns out too brittle that is a conversation before a change, not a silent
- * edit to the app.
+ * All but one come off markup the app already renders for a person, and if one
+ * of them turns out too brittle that is a conversation before a change, not a
+ * silent edit to the app. The exception is `data-fen`, which the app renders
+ * for a Bot and nobody else — that conversation happened, and ADR-0013 is its
+ * record.
  */
 
 import type { Page } from "playwright";
 
-import type { Colour, SquareStyles } from "../reading.ts";
+import type { Clocks, Colour } from "../reading.ts";
 import { CAUSED, PATIENCE } from "./waits.ts";
 
 /** How long to look for the promotion dialog before deciding the Move was not
@@ -81,73 +82,50 @@ export async function backToLobby(page: Page): Promise<void> {
   await page.waitForURL("**/lobby", { timeout: CAUSED });
 }
 
-/** Whether the screen is showing Check.
- *
- * `Game.tsx` renders `.game-check` beside the turn indicator, and only for the
- * side to move — which, when the Bot is asked, is the Bot. So this says "we
- * are in check" and never the Opponent. Read for the Decider's benefit: it is
- * the one thing about the Position the page says out loud that the placement
- * does not.
- */
-export async function inCheck(page: Page): Promise<boolean> {
-  return (await page.locator(".game-check").count()) > 0;
-}
-
 /** Whether the Opponent is shown as offline, so the log can say so once. */
 export async function opponentOffline(page: Page): Promise<boolean> {
   return (await page.locator(".game-banner").count()) > 0;
 }
 
-/** One square: what stands on it, and how the app has painted it. */
-export type Occupant = {
-  square: string;
-  /** The piece, as `react-chessboard` writes it — `wP`, `bN` — or none. */
-  piece: string | null;
-  /** The paint `squareStyles` put on this square, selection and destination
-   *  highlights included. */
-  style: string;
-};
-
-/** All 64 squares: what stands on each, and how each is painted.
+/** The Position, out of the `data-fen` the board carries.
  *
- * The paint is **not** on the `[data-square]` element. `react-chessboard` v5
- * applies the `squareStyles` a caller gives it to a `<div>` inside the square
- * — the one that wraps the piece — while the square itself keeps the board's
- * own two colours and never changes. Reading the square's own `style` sees a
- * selection highlight never appear, which looks exactly like a board refusing
- * to be clicked. So this reads `:scope > div`, which is that element.
- *
- * One `evaluateAll` rather than 64 `getAttribute` round trips, because with
- * `BOT_SLOWMO_MS` set the latter is twenty seconds per Move. It reads the
- * rendered DOM and nothing else — never the app's stores, which is the line
- * `spec.md#the-ui-is-the-only-interface` draws.
+ * The one fact the app renders for a Bot rather than a person (ADR-0013), and
+ * the only one the Bot could not read any other way: castling rights and the en
+ * passant square are in no pixel on the screen. It is the *painted* Position —
+ * what is on the board right now — and not the store, which the Bot may not
+ * read (`spec.md#the-ui-is-the-only-interface`).
  */
-export async function readSquares(page: Page): Promise<Occupant[]> {
-  await page.locator("[data-square]").first().waitFor({ state: "attached", timeout: CAUSED });
-  return page.locator("[data-square]").evaluateAll((squares) =>
-    squares.map((square) => ({
-      square: square.getAttribute("data-square") ?? "",
-      piece: square.querySelector("[data-piece]")?.getAttribute("data-piece") ?? null,
-      style: square.querySelector(":scope > div")?.getAttribute("style") ?? "",
+export async function fen(page: Page): Promise<string> {
+  const value = await page.locator(".game-board").getAttribute("data-fen", { timeout: CAUSED });
+  if (value === null || value.trim() === "") {
+    throw new Error("the board is not carrying a data-fen \u2014 is the frontend up to date?");
+  }
+  return value.trim();
+}
+
+/** Both Clocks, as the header renders them.
+ *
+ * Found by the label and not by position in the DOM: the two readouts are the
+ * same element with the same class, and "ours is the first one" is a fact about
+ * markup order that nothing in the app promises to keep. `Clock.tsx` writes
+ * "Your clock: …" for the Bot's own and "<username>'s clock: …" for the
+ * Opponent's, which is a distinction made for a screen reader and so is as
+ * durable as the readout itself.
+ */
+export async function clocks(page: Page): Promise<Clocks> {
+  const readouts = await page.locator(".game-clock").evaluateAll((spans) =>
+    spans.map((span) => ({
+      label: span.getAttribute("aria-label") ?? "",
+      shown: (span.textContent ?? "").trim(),
     })),
   );
-}
 
-/** Just the paint, keyed by square — the half `litDestinations` diffs. */
-export function styles(squares: Occupant[]): SquareStyles {
-  return Object.fromEntries(squares.map(({ square, style }) => [square, style]));
-}
-
-/** The squares holding one of our own pieces.
- *
- * A piece is ours when its `data-piece` starts with our Colour's letter, which
- * is the same test the board itself applies to decide what may be picked up.
- */
-export function ownPieceSquares(squares: Occupant[], own: Colour): string[] {
-  const letter = own === "white" ? "w" : "b";
-  return squares
-    .filter(({ piece }) => piece !== null && piece.startsWith(letter))
-    .map(({ square }) => square);
+  const own = readouts.find(({ label }) => label.startsWith("Your clock"));
+  const opponent = readouts.find(({ label }) => !label.startsWith("Your clock"));
+  if (own === undefined || opponent === undefined) {
+    throw new Error(`cannot read both clocks from ${JSON.stringify(readouts)}`);
+  }
+  return { own: own.shown, opponent: opponent.shown };
 }
 
 /** Wait, bounded, for a square to empty. */
@@ -164,35 +142,49 @@ export function waitForOccupied(page: Page, square: string, timeout: number): Pr
     .waitFor({ state: "attached", timeout });
 }
 
-/** How long to let React commit a selection before reading the board.
+/** How long to let React commit a selection before clicking the destination.
  *
  * Playwright's click returns once the event is dispatched, which is before
- * React has rendered the highlights it causes, so reading all 64 squares right
- * after a click can read the board as it was and see no destinations at all.
- * With `BOT_SLOWMO_MS` set the round trip hides that; at `BOT_SLOWMO_MS=0` it
- * does not, and the Bot would sit logging "no move available" on a board full
- * of legal Moves.
+ * React has rendered the selection it causes. Clicking the destination before
+ * that commits means the app reads the second click with nothing selected — so
+ * it selects the piece standing on the destination instead, and the Move is
+ * never played. With `BOT_SLOWMO_MS` set the round trip hides this; at
+ * `BOT_SLOWMO_MS=0` it does not.
  */
 const REPAINT_IN = 2_000;
 
 /** Interval between looks while waiting for that repaint. */
 const REPAINT_POLL_MS = 25;
 
+/** The paint on one square — the `style` the app's `squareStyles` landed on it.
+ *
+ * **Not** the `[data-square]` element's own style. `react-chessboard` v5 applies
+ * `squareStyles` to a `<div>` inside the square, the one that wraps the piece,
+ * while the square itself keeps the board's two colours and never changes.
+ * Reading the square's own `style` sees a selection highlight never appear,
+ * which looks exactly like a board refusing to be clicked.
+ */
+export function paintOf(page: Page, square: string): Promise<string | null> {
+  return page.locator(`[data-square="${square}"] > div`).first().getAttribute("style", {
+    timeout: CAUSED,
+  });
+}
+
 /** Wait for the app to repaint `square`, whose paint was `was`.
  *
- * True once it differs. False if it never does, which means the click did not
- * select anything — a piece that is not ours to move, or a board that has
- * stopped taking input because the Turn changed under us.
+ * True once it differs, which is the selection having committed. False if it
+ * never does, which means the click selected nothing — a piece that is not ours
+ * to move, or a board that has stopped taking input because the Turn changed
+ * under us. The caller treats that as a Move not worth clicking a second time.
  *
  * Polled rather than waited on, because "this element's style attribute is no
  * longer that string" is not something a selector can say.
  */
 export async function waitForRepaint(page: Page, square: string, was: string): Promise<boolean> {
-  const paint = page.locator(`[data-square="${square}"] > div`).first();
   const until = Date.now() + REPAINT_IN;
 
   do {
-    if ((await paint.getAttribute("style", { timeout: CAUSED })) !== was) return true;
+    if ((await paintOf(page, square)) !== was) return true;
     await new Promise((resolve) => setTimeout(resolve, REPAINT_POLL_MS));
   } while (Date.now() < until);
 
@@ -205,13 +197,18 @@ export async function clickSquare(page: Page, square: string): Promise<void> {
   await page.locator(`[data-square="${square}"]`).click({ timeout: CAUSED });
 }
 
-/** Take the Queen, if a pawn just reached the last rank.
+/** Tell the promotion dialog which piece the pawn becomes, if it is up.
  *
- * Always the Queen, and never Cancel: a cancelled promotion leaves the pawn
- * where it was and the Turn unspent, which is a Move the Bot would have to
- * make all over again.
+ * `piece` is the fifth character of the Move the Decider chose. `chess.js`
+ * offers all four promotions as separate Moves, so underpromotion is a choice
+ * the Decider can actually make — and overriding it with a Queen here would
+ * put a Move on the board that nothing chose, which is the one thing this seam
+ * exists to prevent.
+ *
+ * Never Cancel: a cancelled promotion leaves the pawn where it was and the Turn
+ * unspent, which is a Move the Bot would have to make all over again.
  */
-export async function promoteToQueenIfAsked(page: Page): Promise<boolean> {
+export async function promoteIfAsked(page: Page, piece: string): Promise<boolean> {
   const dialog = page.getByRole("dialog", { name: "Promote to" });
   try {
     await dialog.waitFor({ state: "visible", timeout: GLANCE });
@@ -219,6 +216,17 @@ export async function promoteToQueenIfAsked(page: Page): Promise<boolean> {
     // The usual case: the Move was not a promotion.
     return false;
   }
-  await dialog.getByRole("button", { name: "Queen", exact: true }).click({ timeout: CAUSED });
+
+  const name = PROMOTION_NAMES[piece];
+  if (name === undefined) throw new Error(`not a promotion piece: ${JSON.stringify(piece)}`);
+  await dialog.getByRole("button", { name, exact: true }).click({ timeout: CAUSED });
   return true;
 }
+
+/** The fifth character of a UCI Move, as the dialog labels its buttons. */
+const PROMOTION_NAMES: Record<string, string> = {
+  q: "Queen",
+  r: "Rook",
+  b: "Bishop",
+  n: "Knight",
+};

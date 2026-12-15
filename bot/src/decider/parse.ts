@@ -1,13 +1,13 @@
 /** Reading a Decider's reply, for the ones that answer over HTTP.
  *
- * Pure, and the only part of the OpenAI Decider with a test: everything else
- * in `llm.ts` is a `fetch` and a header.
+ * Pure, and the only part of the LLM Decider with a test: everything else in
+ * `llm.ts` is a `fetch` and a header.
  *
- * Nothing here corrects a model. A square that was not offered is dropped, not
- * mapped to the nearest one that was — a Decider that invented `e9` has not
- * told us anything about `e8`, and guessing on its behalf would put a Move on
- * the board that nothing chose. Dropping everything is a failure, and the
- * caller retries.
+ * Nothing here corrects a model. A Move that was not offered is dropped, not
+ * mapped to the nearest one that was — a Decider that invented `e2e5` has not
+ * told us anything about `e2e4`, and guessing on its behalf would put a Move on
+ * the board that nothing chose. An unusable reply is a failure, and the caller
+ * retries.
  */
 
 /** A reply that could not be used. The caller logs the reason and retries —
@@ -16,35 +16,22 @@ export class Unusable extends Error {
   override readonly name = "Unusable";
 }
 
-/** The squares a reply names, in the order it gave them, keeping only the ones
- *  that were offered.
+/** The Move a reply names, if it is one of the Moves that were offered.
  *
- * `field` is `squares` for a ranking and `to` for a single destination; both
- * are read the same way, because a one-square answer is a one-element ranking
- * and a second parser would be a second thing to keep in step.
- *
- * Duplicates collapse to their first appearance: a ranking that says `e2` twice
- * is still a ranking, and the second mention cannot mean anything.
+ * Validation is membership and nothing more. Every Move in `offered` came from
+ * a rules library, so a second legality check here could only ever catch that
+ * library disagreeing with itself; what the *server* makes of the Move is
+ * settled by playing it (ADR-0013).
  */
-export function squaresFrom(
-  text: string,
-  field: "squares" | "to",
-  offered: readonly string[],
-): string[] {
-  const named = namedSquares(parsed(text), field);
-  const allowed = new Set(offered);
+export function moveFrom(text: string, offered: readonly string[]): string {
+  const named = namedMove(parsed(text));
 
-  const kept: string[] = [];
-  for (const square of named) {
-    if (allowed.has(square) && !kept.includes(square)) kept.push(square);
+  if (!offered.includes(named)) {
+    // Said with what it answered, because "not offered" on its own leaves
+    // nobody able to tell a prose reply from a hallucinated Move.
+    throw new Unusable(`not an offered move: ${JSON.stringify(text.slice(0, 120))}`);
   }
-
-  if (kept.length === 0) {
-    // Said with what it answered, because "nothing usable" on its own leaves
-    // nobody able to tell a prose reply from a hallucinated square.
-    throw new Unusable(`no offered square in ${JSON.stringify(text.slice(0, 120))}`);
-  }
-  return kept;
+  return named;
 }
 
 /** The reply as JSON.
@@ -62,16 +49,11 @@ function parsed(text: string): unknown {
   }
 }
 
-/** The square names under `field`, whether it holds one or a list. */
-function namedSquares(reply: unknown, field: "squares" | "to"): string[] {
+/** The `move` field, cased and padded however the model wrote it. */
+function namedMove(reply: unknown): string {
   if (typeof reply !== "object" || reply === null) throw new Unusable("reply is not an object");
 
-  const value = (reply as Record<string, unknown>)[field];
-  if (typeof value === "string") return [value.trim().toLowerCase()];
-  if (Array.isArray(value)) {
-    return value
-      .filter((item): item is string => typeof item === "string")
-      .map((item) => item.trim().toLowerCase());
-  }
-  throw new Unusable(`reply has no ${field}`);
+  const value = (reply as Record<string, unknown>).move;
+  if (typeof value !== "string") throw new Unusable("reply has no move");
+  return value.trim().toLowerCase();
 }

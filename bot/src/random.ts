@@ -11,14 +11,3 @@ export function pick<T>(items: readonly T[]): T {
   if (chosen === undefined) throw new Error("pick from an empty list");
   return chosen;
 }
-
-/** A shuffled copy, so a caller can walk a list in a random order and stop
- *  early without picking the same element twice. */
-export function shuffled<T>(items: readonly T[]): T[] {
-  const copy = [...items];
-  for (let i = copy.length - 1; i > 0; i -= 1) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [copy[i], copy[j]] = [copy[j] as T, copy[i] as T];
-  }
-  return copy;
-}

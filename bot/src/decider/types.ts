@@ -1,38 +1,37 @@
-/** What a Decider is, and what it is shown.
+/** What a Decider is, and what it is given to choose from.
  *
  * A Decider is the one thing that chooses a Bot's Move. Exactly one is active
  * for a run (`.scratch/llm-decider/spec.md#exactly-one-decider`): there is no
  * fallback from one to another, so nothing in here may reach for a second.
  *
- * Both methods are handed candidate squares and must answer with squares from
- * that list. A Decider is never the authority on legality — the app already
- * decided that, and `destination` is only ever offered squares it lit up.
+ * One method, asked once per Turn. It is handed every legal Move and answers
+ * with one of them, so choosing the piece and choosing where it goes are the
+ * same decision — which is what they always were for anyone who could see the
+ * whole board at once.
  */
 
-import type { Colour } from "../reading.ts";
+import type { Clocks, Colour } from "../reading.ts";
 
-/** What the rendered page says about the board, and no more.
+/** Everything a Decider is given to make one choice.
  *
- * **This is not a Position and must not be called one.** A Position includes
- * castling rights, en passant availability and whose Turn it is; the app holds
- * that FEN in a store and renders none of it, and reading the store is the one
- * thing the Bot may not do (`spec.md#the-ui-is-the-only-interface`). So what a
- * Decider gets is where the pieces stand, which side it is, and whether the
- * screen says Check.
- *
- * A Decider that wants the rest must be told it is unknown rather than left to
- * assume the board field is a whole Position.
+ * `position` is a whole **Position** — castling rights, en passant and the
+ * side to move included — because `Game.tsx` renders the painted FEN into
+ * `data-fen` for exactly this (ADR-0013). The only thing still unknown is the
+ * **Moves** played so far, which nothing renders.
  */
-export type BoardView = {
-  /** The piece placement as FEN writes it — `rnbqkbnr/pppppppp/8/...` — ranks
-   *  eight down to one, from the board's own point of view and not the Bot's. */
-  placement: string;
+export type Choice = {
+  /** The Position, in FEN. */
+  position: string;
   /** Which side the Bot is playing. */
   own: Colour;
-  /** Whether the screen is showing Check. The side in check is the side to
-   *  move, and a Decider is only ever consulted on its own Turn, so this says
-   *  "we are in check" and never the Opponent. */
-  inCheck: boolean;
+  /** Both Clocks, for a Decider that wants to spend its time accordingly. */
+  clocks: Clocks;
+  /** Every legal Move, as UCI, with the refused ones of this Turn removed.
+   *  Never empty: the Bot does not ask when there is nothing to choose from. */
+  moves: readonly string[];
+  /** Every Move the Opponent could reply with, or `null` when that could not
+   *  be worked out — which is whenever the Bot is in check (`rules.ts`). */
+  opponentMoves: readonly string[] | null;
 };
 
 /** How a Bot chooses. One per way of choosing; `index.ts` holds the registry. */
@@ -40,23 +39,12 @@ export type Decider = {
   /** Which Decider this is, for the one line the log prints at startup. */
   readonly name: string;
 
-  /** The Bot's own occupied squares, best first.
+  /** One of `choice.moves`, as UCI.
    *
-   * A **ranking**, not one square, because nobody here knows the legal Moves:
-   * the Bot discovers them by clicking a piece and seeing what lights up. It
-   * walks this list and stops at the first piece that lights something up, so
-   * naming a pinned knight costs one attempt instead of a stalled Turn — and
-   * the walk is still this Decider's own ordering, never random.
-   *
-   * May be shorter than `candidates`, and may not contain anything else.
+   * Legality is not this Decider's to judge and never was: the list it is
+   * given came from a rules library, and the server rules on what it answers.
+   * An answer that is not in the list is a failure, not a Move — nothing here
+   * corrects one (`parse.ts`).
    */
-  pieces(view: BoardView, candidates: readonly string[]): Promise<string[]>;
-
-  /** One of the squares the app lit up for the piece on `from`.
-   *
-   * Every one of them is a legal Move, which is why no Decider can play an
-   * illegal one. `lit` is never empty: the Bot does not ask when there is
-   * nothing to choose from.
-   */
-  destination(view: BoardView, from: string, lit: readonly string[]): Promise<string>;
+  move(choice: Choice): Promise<string>;
 };

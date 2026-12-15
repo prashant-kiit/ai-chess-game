@@ -38,7 +38,7 @@ A program that plays as one **User** by driving the real UI in a browser. A Bot 
 _Avoid_: AI, engine, agent, robot, computer player, opponent — a Bot is a program driving a UI, and those words name its **Decider**, never the Bot itself.
 
 **Decider**:
-What a **Bot** consults to choose its **Move** — the random one, an LLM reached through a **Gateway**, or anything later. Exactly one Decider is active for a run, and it is the only thing that chooses: a Decider never defers to another. A Decider chooses among **Moves** the app has already shown to be legal, so it is never the authority on legality.
+What a **Bot** consults to choose its **Move** — the random one, an LLM reached through a **Gateway**, or anything later. Exactly one Decider is active for a run, and it is the only thing that chooses: a Decider never defers to another. A Decider chooses among **Moves** a chess library has shown to be legal, and is still never the authority on legality: the server is, and a **Move** the server refuses is excluded and the choice made again.
 _Avoid_: inference layer, strategy, policy, brain, move selector
 
 **Gateway**:

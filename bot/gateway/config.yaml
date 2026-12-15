@@ -22,8 +22,9 @@ model_list:
   # to the litellm service, or point api_base at http://172.17.0.1:11434.
   #
   # llama3.2:3b and not a reasoning model: the Decider's whole output is
-  # {"to":"e4"}, and bot/src/decider/parse.ts rejects anything that is not bare
-  # JSON — a model that thinks out loud first fails the parse and is retried.
+  # {"move":"e2e4"}, and bot/src/decider/parse.ts rejects anything that is not
+  # bare JSON — a model that thinks out loud first fails the parse and is
+  # retried.
   # Qwen3 is the swap-up when you want a stronger player, but it reasons by
   # default and must be pinned quiet:
   #
@@ -69,9 +70,11 @@ model_list:
   # active model is local. Left here because the measurements are the reason
   # the active model is a small one, and they are worth not losing.
 
-  # Measured on a midgame position, ranking sixteen pieces: ~1.5s, against ~24s
-  # for gpt-5.6-terra, ~31s for gpt-6.1-terra and ~42s for gpt-5.6-luna. A Move
-  # costs two calls and the Bot waits for both. It is also the cheapest of them.
+  # Measured on a midgame position, back when a Move cost two calls and the
+  # first ranked sixteen pieces: ~1.5s, against ~24s for gpt-5.6-terra, ~31s for
+  # gpt-6.1-terra and ~42s for gpt-5.6-luna. A Move is one call now (ADR-0013),
+  # so halve them for a comparison with today — the ordering is the point, and
+  # this is still the cheapest of them.
   #
   # It stands where o4-mini would have: OpenAI has deprecated o4-mini and the
   # API refuses it outright, so it is not an option however it is configured.
@@ -103,8 +106,9 @@ model_list:
   # BOT_DECIDER_MODEL at its model_name and restart the gateway.
 
 litellm_settings:
-  # The Bot asks the same question twice when a Move is retried, and a cached
-  # answer would make the retry pointless.
+  # The Bot asks the same question again when a Move is retried, and a cached
+  # answer would make the retry pointless — most of all for a Move the server
+  # refused, which is re-asked on a board that has not changed.
   cache: false
   # One line per request in `docker compose logs litellm`, which is how you see
   # what the Decider was actually asked.

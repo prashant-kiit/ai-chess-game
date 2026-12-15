@@ -1,4 +1,4 @@
-/** The one part of the OpenAI Decider with reasoning in it: what a reply means.
+/** The one part of the LLM Decider with reasoning in it: what a reply means.
  *
  * Everything else in `llm.ts` is a POST and a header, and the gateway call
  * is exercised by running the Bot. No network here, and no mock gateway.
@@ -7,53 +7,53 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { Unusable, squaresFrom } from "./parse.ts";
+import { Unusable, moveFrom } from "./parse.ts";
 
-const OFFERED = ["a2", "b1", "e2", "g1"];
+const OFFERED = ["e2e4", "e2e3", "g1f3", "g1h3", "e7e8q", "e7e8n"];
 
-test("a ranking comes back in the order the reply gave", () => {
-  const text = JSON.stringify({ squares: ["g1", "e2", "a2"] });
-  assert.deepEqual(squaresFrom(text, "squares", OFFERED), ["g1", "e2", "a2"]);
+test("the Move it named comes back", () => {
+  assert.equal(moveFrom(JSON.stringify({ move: "g1f3" }), OFFERED), "g1f3");
 });
 
-test("squares that were not offered are dropped, not corrected", () => {
-  const text = JSON.stringify({ squares: ["e9", "h4", "e2"] });
-  assert.deepEqual(squaresFrom(text, "squares", OFFERED), ["e2"]);
+test("a Move is read however it is cased or padded", () => {
+  assert.equal(moveFrom(JSON.stringify({ move: " E2E4 " }), OFFERED), "e2e4");
 });
 
-test("duplicates collapse to their first appearance", () => {
-  const text = JSON.stringify({ squares: ["e2", "g1", "e2"] });
-  assert.deepEqual(squaresFrom(text, "squares", OFFERED), ["e2", "g1"]);
+test("the promotion piece is part of the Move, so the two promotions differ", () => {
+  assert.equal(moveFrom(JSON.stringify({ move: "e7e8n" }), OFFERED), "e7e8n");
+  assert.equal(moveFrom(JSON.stringify({ move: "e7e8q" }), OFFERED), "e7e8q");
 });
 
-test("a square is read however it is cased or padded", () => {
-  const text = JSON.stringify({ to: " E2 " });
-  assert.deepEqual(squaresFrom(text, "to", OFFERED), ["e2"]);
+test("a Move that was not offered is a failure, not corrected to a near one", () => {
+  // `e2e4` is offered and this is one character off it. Mapping it there would
+  // put a Move on the board that nothing chose.
+  assert.throws(() => moveFrom(JSON.stringify({ move: "e2e5" }), OFFERED), Unusable);
 });
 
-test("one destination reads the same way as a ranking", () => {
-  assert.deepEqual(squaresFrom(JSON.stringify({ to: "g1" }), "to", OFFERED), ["g1"]);
+test("a promotion with no piece on it was not offered either", () => {
+  // The four promotions are four Moves; `e7e8` is none of them.
+  assert.throws(() => moveFrom(JSON.stringify({ move: "e7e8" }), OFFERED), Unusable);
 });
 
 test("prose around the JSON is a reply that did not do as it was asked", () => {
-  const text = 'Thinking about it, {"squares": ["e2"]} looks best.';
-  assert.throws(() => squaresFrom(text, "squares", OFFERED), Unusable);
+  const text = 'Thinking about it, {"move": "e2e4"} looks best.';
+  assert.throws(() => moveFrom(text, OFFERED), Unusable);
 });
 
 test("malformed JSON is unusable", () => {
-  assert.throws(() => squaresFrom('{"squares": ["e2"', "squares", OFFERED), Unusable);
+  assert.throws(() => moveFrom('{"move": "e2e4"', OFFERED), Unusable);
 });
 
 test("the wrong field is unusable", () => {
-  const text = JSON.stringify({ move: "e2e4" });
-  assert.throws(() => squaresFrom(text, "squares", OFFERED), Unusable);
+  assert.throws(() => moveFrom(JSON.stringify({ squares: ["e2"] }), OFFERED), Unusable);
 });
 
-test("nothing left after filtering is a failure, not an empty answer", () => {
-  const text = JSON.stringify({ squares: ["e9", "z1"] });
-  assert.throws(() => squaresFrom(text, "squares", OFFERED), Unusable);
+test("a list where a Move was asked for is unusable", () => {
+  // A ranking is what the two-call Decider wanted; this one asked for one Move.
+  assert.throws(() => moveFrom(JSON.stringify({ move: ["e2e4"] }), OFFERED), Unusable);
 });
 
-test("an empty list is a failure for the same reason", () => {
-  assert.throws(() => squaresFrom(JSON.stringify({ squares: [] }), "squares", OFFERED), Unusable);
+test("JSON that is not an object at all is unusable", () => {
+  assert.throws(() => moveFrom('"e2e4"', OFFERED), Unusable);
+  assert.throws(() => moveFrom("null", OFFERED), Unusable);
 });

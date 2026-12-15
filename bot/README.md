@@ -89,25 +89,28 @@ names it, and **exactly one is active for a run**:
 
 | `BOT_DECIDER` | Chooses by |
 | --- | --- |
-| `random` (default) | shuffling its own pieces and picking a lit square |
-| `llm` | asking an LLM through a gateway, twice: rank the pieces, then choose a destination |
+| `random` (default) | picking uniformly among the legal **Moves** |
+| `llm` | asking an LLM through a gateway, once, with every legal **Move** in front of it |
 
 There is **no fallback**. With `llm` selected, a gateway that is down means
 the Bot waits and keeps asking — it never answers with a random **Move**. A
 Decider that fell back would make every run a mixture nobody chose, and the
 question the LLM is here to answer would be answered by that mixture.
 
-No **Decider** can play an illegal **Move**: the second question only ever
-offers squares the app has lit up, so legality stays with the app and the
-server ([ADR-0002](../docs/adr/0002-server-authoritative-chess-rules.md)),
-exactly as before.
+No **Decider** adjudicates legality. It answers with one of the **Moves** it
+was given, and those came from `chess.js` running over the **Position**
+([ADR-0013](../docs/adr/0013-the-bot-predicts-legality-with-its-own-chess-js.md)).
+The server is still the authority ([ADR-0002](../docs/adr/0002-server-authoritative-chess-rules.md)):
+a **Move** it refuses is excluded for that **Position** and the Decider asked
+again.
 
-What a **Decider** is shown is `BoardView`: where the pieces stand, which
-**Colour** it is, and whether the screen says **Check**. **It is not a
-Position.** Castling rights, en passant availability, the clocks and the move
-history are not rendered anywhere, and reading the app's store is the one thing
-the Bot may not do — so the prompt says those are unknown rather than letting
-the model assume a whole **Position**.
+What a **Decider** is shown is a `Choice`: the whole **Position** as FEN, which
+**Colour** it is, both **Clocks** as the header renders them, every legal
+**Move**, and every **Move** the **Opponent** could reply with. The FEN comes
+from `data-fen` on the board, which the app renders for the Bot and nobody else.
+The **Moves** played so far are the one thing still unknown — nothing renders a
+move list, and reading the app's store is the one thing the Bot may not do — so
+the prompt says so rather than letting the model assume it can count repetition.
 
 ```sh
 ollama serve &                 # once; brew install ollama if you have none
@@ -147,8 +150,8 @@ to, and a timeout that fires throws away a whole generation.
 
 ### Adding one
 
-`bot/src/decider/` — a file implementing `Decider` (`pieces` and
-`destination`), plus one line in `decider/index.ts`. Nothing else moves. A
+`bot/src/decider/` — a file implementing `Decider` (one method, `move`), plus
+one line in `decider/index.ts`. Nothing else moves. A
 different model or provider is not even that: it is an entry in
 `bot/gateway/config.yaml` and a `BOT_DECIDER_MODEL` pointing at it, because the
 Bot only speaks OpenAI-compatible HTTP to one address and knows no provider's
@@ -183,7 +186,8 @@ would only displace each other's socket.
 | `src/decider/` | the **Deciders** and the registry. Knows no selectors. |
 | `gateway/` | the LiteLLM config the `llm` compose profile mounts |
 | `src/page/` | one module per thing the Bot reads or does on the page. **Every selector in the Bot is in here** — nothing above this layer knows a class name. |
-| `src/reading.ts` | the two readings with reasoning in them, and the only tests |
+| `src/decider/rules.ts` | the only module that imports `chess.js`. Pure. |
+| `src/reading.ts` | the wording of a **Result**, which is all the reading left outside `decider/` |
 | `src/fatal.ts` | the one failure that is not retried: a wrong premise |
 | `src/config.ts` | the `BOT_*` block |
 | `.run/` | pidfile, screenshots and page dumps. Gitignored. |
@@ -191,33 +195,42 @@ would only displace each other's socket.
 There is no build: `npm start` is `tsx src/main.ts`, which strips the types and
 runs. `npm run typecheck` is `tsc --noEmit` and emits nothing. There is no
 `@playwright/test` either — this is a daemon, and a test runner's timeouts are
-the opposite of what it needs. `npm test` runs the two pure readings under
-`node:test`, which is built in. `typescript` and `@types/node` are the only
+the opposite of what it needs. `npm test` runs the pure modules — `decider/rules.ts`,
+`decider/parse.ts` and `reading.ts` — under `node:test`, which is built in. `typescript` and `@types/node` are the only
 devDependencies, and neither is loaded at run time.
 
 ## Things that look like bugs and are not
 
-- **The random pick is biased.** The random **Decider** is uniform over
-  *pieces*, not over legal **Moves**: a pawn with one Move is as likely to be
-  chosen as a queen with twenty. This is not a uniform random player. Making it
-  one would mean selecting all sixteen pieces and reading the board after each
-  before choosing anything.
-- **The LLM is asked twice per Move, and its first answer is a ranking.** It
-  cannot see which pieces have legal **Moves** — nothing in the Bot can, until
-  a piece is clicked — so it ranks all of them and the Bot takes the first that
-  lights something up. A ranking that leads with a pinned knight costs one
-  attempt, not a stalled **Turn**, and the walk is still the LLM's order.
-- **Destinations are read off the paint.** The Bot clicks a piece and diffs
-  the inline style of all 64 squares. The app already knows the legal Moves and
-  highlights them; a `chess.js` in here would be a second rules engine to keep
-  in step with the first, and the server is the authority over both
-  ([ADR-0002](../docs/adr/0002-server-authoritative-chess-rules.md)).
-- **The paint is not on `[data-square]`.** `react-chessboard` v5 puts the
-  `squareStyles` it is given on a `<div>` *inside* the square, so the square's
-  own `style` never changes and reading it sees a board that looks like it is
-  refusing to be clicked. `src/page/board.ts` reads `:scope > div` instead. It
-  is a diff and not a test for "has a style" for the same kind of reason: every
-  square carries `width: 100%; height: 100%` before anything is selected.
+- **The Bot runs its own `chess.js`, and the app renders a FEN for it.** Three
+  copies of the rules now: the server decides, the browser powers the interface,
+  and the Bot proposes what a **Decider** may choose from. None but the server
+  is an authority, and a **Move** it refuses is excluded for that **Position**
+  rather than retried
+  ([ADR-0013](../docs/adr/0013-the-bot-predicts-legality-with-its-own-chess-js.md)).
+  The pins in `bot/package.json` and `frontend/package.json` must stay in step:
+  a skew is the one way the Bot's prediction and the server's ruling can
+  realistically diverge.
+- **The Bot no longer clicks a piece to find out where it can go.** It used to
+  diff the inline style of all 64 squares to read the destinations the app lit
+  up. Handing a **Decider** every **Move** in one question would have meant
+  probing every own piece first — sixteen click, repaint, read, unclick cycles
+  per **Turn** — and the interface can never show the **Opponent**'s replies at
+  all, because it only lights up a piece its own **Player** can pick up.
+- **The selection is still waited for.** One click selects, the next plays. The
+  first returns before React has committed, and clicking the destination too
+  early selects *that* square's piece instead, so `waitForRepaint` watches the
+  one square's paint. The paint is not on `[data-square]`: `react-chessboard`
+  v5 puts `squareStyles` on a `<div>` *inside* the square, so the square's own
+  `style` never changes.
+- **The Opponent's replies go missing in check.** Asking for them means handing
+  `chess.js` the **Position** with the **Opponent** to move, and while the Bot
+  is in check that **Position** is illegal — they could capture a king. The
+  prompt says "unknown" rather than showing an empty list, which would claim the
+  Opponent has no replies.
+- **The LLM can underpromote.** `chess.js` offers all four promotions as
+  separate **Moves**, so the fifth character of the answer is the Bot's to click.
+  Overriding it with a Queen would put a **Move** on the board that nothing
+  chose, which is the one thing the seam exists to prevent.
 - **Waiting for an Invite and waiting for a Turn never time out.** Nobody may
   Invite the Bot for hours and an **Opponent** may be offline; the Game simply
   waits (ADR-0007). Short timeouts apply only to what the Bot itself just

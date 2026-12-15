@@ -1,21 +1,21 @@
-/** Inside a Game: waiting for a Turn, playing a random Move, leaving when it
- *  is over.
+/** Inside a Game: waiting for a Turn, playing the Move the Decider chose,
+ *  leaving when it is over.
  *
  * Knows no selectors — everything it reads or clicks goes through `page/`.
  */
 
 import type { Page } from "playwright";
 
+import { choiceFrom } from "./decider/choice.ts";
 import type { Decider } from "./decider/index.ts";
 import { Transient } from "./decider/llm.ts";
 import { Unusable } from "./decider/parse.ts";
-import { boardView } from "./decider/view.ts";
 import { log } from "./log.ts";
 import * as board from "./page/board.ts";
 import * as header from "./page/header.ts";
 import { waitForLoginScreen } from "./page/login.ts";
 import { CAUSED, PATIENCE, firstOf, isTimeout, sleep } from "./page/waits.ts";
-import { type Colour, describeResult, litDestinations } from "./reading.ts";
+import { type Colour, describeResult } from "./reading.ts";
 
 /** How a Game stopped being the Bot's concern. */
 export type GameOutcome =
@@ -40,14 +40,16 @@ export type GameOutcome =
  */
 const MOVE_REVERTS_IN = 2_000;
 
-/** How long to leave a board alone that lit nothing up for any own piece.
+/** How long to leave a board alone that offered no Move at all.
  *
- * Normally that means the Turn changed under us and the next pass settles it.
- * But it is also what a board the Bot has stopped being able to read looks
- * like, and in that case the pass costs two clicks on every own piece — so the
- * pause is what keeps a Bot that has gone blind from hammering the app.
+ * Normally that means the Turn changed under us and the next pass settles it:
+ * the Position we read was the Opponent's to move, so it generated none of our
+ * Moves. It is also what a Position looks like once every Move in it has been
+ * refused, and what a Bot that has stopped being able to read the board looks
+ * like — so the pause is what keeps one that has gone blind from hammering the
+ * app.
  */
-const NOTHING_LIT_PAUSE_MS = 3_000;
+const NOTHING_TO_PLAY_PAUSE_MS = 3_000;
 
 /** How long to leave a Decider alone that could not answer.
  *
@@ -58,6 +60,18 @@ const NOTHING_LIT_PAUSE_MS = 3_000;
  * a random Move (`.scratch/llm-decider/spec.md#exactly-one-decider`).
  */
 const DECIDER_PAUSE_MS = 5_000;
+
+/** The Moves the app would not take, and the Position they were refused in.
+ *
+ * Every entry is a Move a rules library called legal and the server did not
+ * (ADR-0013) — so in a Bot whose `chess.js` is in step with the frontend's, this
+ * stays empty for whole Games. It clears itself when the Position changes,
+ * which is every Move.
+ */
+type Refused = {
+  position: string;
+  moves: Set<string>;
+};
 
 /** Play until the Game is no longer the Bot's to play.
  *
@@ -76,9 +90,10 @@ export async function playGame(
   // Said once rather than on every Turn: an offline Opponent is a Game that is
   // waiting, not a Game that is wrong, and one line is the whole news.
   let saidOffline = false;
-  // Likewise for a board that lit nothing up, which would otherwise print a
+  // Likewise for a board with nothing to play, which would otherwise print a
   // line a second for as long as it lasted.
-  let saidNothingLit = false;
+  let saidNothingToPlay = false;
+  const refused: Refused = { position: "", moves: new Set() };
 
   for (;;) {
     // Not the bell. The Bot does not look at Invites until this Game is over,
@@ -118,9 +133,9 @@ export async function playGame(
 
     await sleep(moveDelayMs);
 
-    let played: boolean;
+    let attempt: Attempt;
     try {
-      played = await playMove(page, own, decider);
+      attempt = await playMove(page, own, decider, refused);
     } catch (error) {
       // The Decider could not answer. Not a failure of the app, and not a
       // reason to choose some other way: wait, then ask it again.
@@ -130,85 +145,97 @@ export async function playGame(
       continue;
     }
 
-    if (played) {
-      saidNothingLit = false;
+    // A refusal comes straight back round: the Move is excluded now, and the
+    // Decider is asked again on a board that has not changed.
+    if (attempt !== "nothing") {
+      saidNothingToPlay = false;
       continue;
     }
 
-    if (!saidNothingLit) {
+    if (!saidNothingToPlay) {
       log("no move available, waiting");
-      saidNothingLit = true;
+      saidNothingToPlay = true;
     }
-    await sleep(NOTHING_LIT_PAUSE_MS);
+    await sleep(NOTHING_TO_PLAY_PAUSE_MS);
   }
 }
 
-/** Play one Move, the way the Decider says. False if no own piece lit anything
- *  up, which is the board having nothing to offer rather than the Decider
- *  having nothing to say.
+/** How one pass at playing a Move turned out. */
+type Attempt =
+  /** The Move was clicked and the board kept it. */
+  | "played"
+  /** The Move was clicked and the app put the piece back. Excluded from the
+   *  next pass, which comes round immediately. */
+  | "refused"
+  /** Nothing to play: the painted Position is not ours to move, or it offers no
+   *  Move that has not already been refused. */
+  | "nothing";
+
+/** Play one Move, the way the Decider says.
  *
- * Two questions, because the Bot does not know the legal Moves until it has
- * clicked something: the Decider ranks our pieces from the placement alone,
- * and then chooses among the squares the app lit up for the first of them that
- * could be picked up. So the ranking may be wrong about which pieces can move
- * and costs one attempt when it is, and the destination is always legal because
- * those are the only squares offered.
+ * One question, because the Bot knows the legal Moves before it clicks: the
+ * Position is in the board's `data-fen` and `rules.ts` generates from it
+ * (ADR-0013). So the Decider is handed every Move at once and answers with one,
+ * and choosing the piece and choosing its destination are the same decision.
  *
- * Whatever the Decider is, this walk is the same one `playRandomMove` did; the
- * only difference is who decided the order.
+ * Legality is still not settled here. The list came from a rules library, and a
+ * Move the *server* refuses is excluded from `refused` and the Decider asked
+ * again — which is what keeps a library that disagrees with the server from
+ * costing more than one Move.
  */
-async function playMove(page: Page, own: Colour, decider: Decider): Promise<boolean> {
-  const resting = await board.readSquares(page);
-  const before = board.styles(resting);
-  const candidates = board.ownPieceSquares(resting, own);
-  if (candidates.length === 0) return false;
-
-  const view = boardView(resting, own, await board.inCheck(page));
-
-  for (const from of await decider.pieces(view, candidates)) {
-    await board.clickSquare(page, from);
-
-    // The click has landed but React may not have drawn its consequences yet,
-    // and reading the board too early reads it as it was.
-    const selected = await board.waitForRepaint(page, from, before[from] ?? "");
-    const destinations = selected
-      ? litDestinations(before, board.styles(await board.readSquares(page)), from)
-      : [];
-
-    if (destinations.length === 0) {
-      // Nothing lit up: this piece has no Moves, or the Turn changed under us
-      // and the board stopped accepting input. Put it down and try another.
-      await board.clickSquare(page, from);
-      continue;
-    }
-
-    let to: string;
-    try {
-      to = await decider.destination(view, from, destinations);
-    } catch (error) {
-      // Put the piece back down before handing the Turn back. A Decider that
-      // cannot answer leaves this piece selected otherwise, and the next pass
-      // would diff against a board that is already lit — reading the fading
-      // highlights of this piece as destinations for the next one.
-      await board.clickSquare(page, from);
-      throw error;
-    }
-
-    await board.clickSquare(page, to);
-    // Five characters, not four, when a pawn reached the last rank: the
-    // promotion is part of the Move, which is why the piece is on the end of
-    // it. GLOSSARY.md calls this encoding `uci`.
-    const uci = (await board.promoteToQueenIfAsked(page)) ? `${from}${to}q` : `${from}${to}`;
-    log(`move ${uci}`);
-
-    await settle(page, from, uci);
-    return true;
+async function playMove(
+  page: Page,
+  own: Colour,
+  decider: Decider,
+  refused: Refused,
+): Promise<Attempt> {
+  const position = await board.fen(page);
+  // A Position we have not been refused anything in starts with a clean slate.
+  // Keyed by the Position and not by the Turn, because that is what a refusal
+  // was actually about — and the Position is the thing we can compare.
+  if (position !== refused.position) {
+    refused.position = position;
+    refused.moves.clear();
   }
 
-  return false;
+  const choice = choiceFrom(position, own, await board.clocks(page), refused.moves);
+  if (choice === null) return "nothing";
+
+  const uci = await decider.move(choice);
+  const from = uci.slice(0, 2);
+  const to = uci.slice(2, 4);
+  // Five characters, not four, when a pawn reached the last rank: the piece it
+  // becomes is part of the Move. GLOSSARY.md calls this encoding `uci`.
+  const promotion = uci.slice(4);
+
+  const before = (await board.paintOf(page, from)) ?? "";
+  await board.clickSquare(page, from);
+
+  // The click has landed but React may not have committed the selection, and
+  // clicking the destination before it does selects that square's piece instead.
+  if (!(await board.waitForRepaint(page, from, before))) {
+    // The board took no notice: the Turn changed under us, or it has stopped
+    // accepting input. Not the Decider's Move being wrong, so nothing is
+    // refused — the next pass re-reads and settles it.
+    log(`board did not take ${from}, waiting`);
+    return "nothing";
+  }
+
+  await board.clickSquare(page, to);
+  if (promotion !== "" && !(await board.promoteIfAsked(page, promotion))) {
+    // Our rules library called this a promotion and the app did not ask. The
+    // Move has been clicked either way, so `settle` has the last word; said out
+    // loud because it is the shape a `chess.js` version skew would take.
+    log(`move ${uci} promotes but the app did not ask — are the chess.js pins in step?`);
+  }
+  log(`move ${uci}`);
+
+  if (await taken(page, from, uci)) return "played";
+  refused.moves.add(uci);
+  return "refused";
 }
 
-/** Watch the square the piece left, and say so if the piece comes back.
+/** Watch the square the piece left: true if the Move stuck.
  *
  * A refusal is what `spec.md#never-giving-up` describes: the board snaps back
  * to the Position the server holds. So the Move landing is `from` emptying and
@@ -219,10 +246,10 @@ async function playMove(page: Page, own: Colour, decider: Decider): Promise<bool
  * does it nearly every time — and then it is our Turn again for a reason that
  * has nothing to do with the Move, and every Move gets logged as refused.
  *
- * Nothing is corrected here: the next pass of the loop picks a different
- * random Move, which is the retry.
+ * Nothing is corrected here. The caller excludes a refused Move and asks the
+ * Decider again, which is the retry.
  */
-async function settle(page: Page, from: string, uci: string): Promise<void> {
+async function taken(page: Page, from: string, uci: string): Promise<boolean> {
   try {
     // The optimistic paint, which the click has already caused — so this is
     // waiting for React to commit, not for the server to answer.
@@ -230,7 +257,7 @@ async function settle(page: Page, from: string, uci: string): Promise<void> {
   } catch (error) {
     if (!isTimeout(error)) throw error;
     log(`move ${uci} did not register, trying another`);
-    return;
+    return false;
   }
 
   try {
@@ -238,7 +265,8 @@ async function settle(page: Page, from: string, uci: string): Promise<void> {
   } catch (error) {
     if (!isTimeout(error)) throw error;
     // Still empty, so the server did not send the piece back: it took the Move.
-    return;
+    return true;
   }
   log(`move ${uci} refused, trying another`);
+  return false;
 }

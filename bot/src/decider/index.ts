@@ -34,4 +34,4 @@ export function deciderFrom(config: Config): Decider {
   return build(config);
 }
 
-export type { BoardView, Decider } from "./types.ts";
+export type { Choice, Decider } from "./types.ts";

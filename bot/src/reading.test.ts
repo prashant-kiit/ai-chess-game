@@ -1,30 +1,9 @@
-/** The two pure readings, against literals taken off a real rendered board. */
+/** The wording of a Result, against the sentences `Game.tsx` renders. */
 
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { describeResult, litDestinations } from "./reading.ts";
-
-/** The real strings, off a real board. Every square is styled before anything
- *  is selected, which is why the answer is a diff and not "has a style". */
-const RESTING = "width: 100%; height: 100%;";
-const SELECTED = `${RESTING} box-shadow: inset 0 0 0 4px var(--accent);`;
-const DESTINATION = `${RESTING} background: radial-gradient(circle, rgba(20, 22, 26, 0.35) 20%, transparent 22%);`;
-const CAPTURE = `${RESTING} box-shadow: inset 0 0 0 4px rgba(20, 22, 26, 0.35);`;
-
-test("the destinations are the squares whose style changed, less the selected one", () => {
-  const before = { g1: RESTING, f3: RESTING, h3: RESTING, e2: RESTING };
-  const after = { g1: SELECTED, f3: DESTINATION, h3: CAPTURE, e2: RESTING };
-
-  assert.deepEqual(litDestinations(before, after, "g1"), ["f3", "h3"]);
-});
-
-test("a piece with nowhere to go lights nothing but itself", () => {
-  const before = { a1: RESTING, a2: RESTING, b1: RESTING };
-  const after = { a1: SELECTED, a2: RESTING, b1: RESTING };
-
-  assert.deepEqual(litDestinations(before, after, "a1"), []);
-});
+import { describeResult } from "./reading.ts";
 
 test("a win is logged by Colour, not as 'You'", () => {
   assert.equal(describeResult("You won by checkmate", "white"), "white won by checkmate");

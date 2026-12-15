@@ -1,14 +1,14 @@
 /** A Decider that asks an LLM, through an OpenAI-compatible gateway.
  *
- * Two calls per Move: rank our pieces, then choose among the squares the app
- * lit up for whichever of them the Bot managed to pick up. The second call can
- * only name a legal Move, because those are the only squares it is shown.
+ * One call per Move. It is shown the Position, where both sides' pieces stand,
+ * both Clocks, every legal Move and every Move the Opponent could reply with,
+ * and it answers with one of ours. Choosing the piece and choosing the square
+ * are one question because anyone looking at a whole board only ever had one.
  *
  * It knows no provider and no vendor SDK — only `BOT_DECIDER_BASE_URL` and a
  * model name. A new model or a new provider is a line in
  * `bot/gateway/config.yaml` and nothing here changes. That is the whole reason
- * there is a gateway: the Bot has two dependencies and hand-parses `.env`
- * rather than take a third.
+ * there is a gateway.
  *
  * **It never falls back to random.** This file does not import `../random.ts`,
  * and that is the enforcement: a run has one Decider
@@ -19,8 +19,9 @@ import type { Config } from "../config.ts";
 import { Fatal } from "../fatal.ts";
 import { log } from "../log.ts";
 import { sleep } from "../page/waits.ts";
-import { Unusable, squaresFrom } from "./parse.ts";
-import type { BoardView, Decider } from "./types.ts";
+import { Unusable, moveFrom } from "./parse.ts";
+import { describePieces } from "./rules.ts";
+import type { Choice, Decider } from "./types.ts";
 
 /** Attempts per call before handing the Turn back to `playGame`.
  *
@@ -37,18 +38,38 @@ const ATTEMPTS = 3;
 const FIRST_BACKOFF_MS = 1_000;
 const MAX_BACKOFF_MS = 8_000;
 
-/** What the model is told it does not know.
+/** The one thing still missing from a whole Position.
  *
- * Said out loud rather than omitted. The placement is a FEN board field and
- * nothing more — the app renders no castling rights, no en passant square, no
- * clocks and no move list, and reading its store is the one thing the Bot may
- * not do. A model handed a bare board field will otherwise reason as if it had
- * a whole Position.
+ * Said out loud rather than omitted. `data-fen` carries castling rights, the en
+ * passant square and the halfmove clock (ADR-0013), so the move history is all
+ * that is left — the app renders no move list, and reading its store is the one
+ * thing the Bot may not do. A model that assumes it can see the game so far
+ * will reason about repetition it cannot actually count.
  */
 const UNKNOWNS =
-  "You are shown only where the pieces stand. Castling rights, en passant " +
-  "availability, the halfmove clock and the moves played so far are unknown to " +
-  "you and to the program asking: do not assume any of them.";
+  "The moves played so far are unknown to you and to the program asking, so " +
+  "you cannot count repetition or reason about the opening by name.";
+
+/** What the model is playing for.
+ *
+ * Four clauses, not an essay. The Decider used to be told only to choose "the
+ * one you judge best", which named no objective at all.
+ */
+const OBJECTIVE =
+  "Play to win. Before choosing, consider your opponent's best reply. Prefer " +
+  "moves that deliver mate or win material, and do not leave your own pieces " +
+  "hanging for nothing.";
+
+/** How to spend the Clock.
+ *
+ * A reasoning model will otherwise happily think for thirty seconds of a
+ * five-minute Clock, which loses Games on time that it was winning on the
+ * board. Advisory, because nothing here can cap the model's reasoning — the
+ * gateway holds that knowledge, not the Bot.
+ */
+const PACE =
+  "Your clock is running while you think. If it is low, answer quickly with a " +
+  "sound move rather than reasoning longer for a better one.";
 
 /** A reply that may be worth asking for again — a timeout, a rate limit, a
  *  gateway having a bad minute, or an answer nothing could be read out of.
@@ -63,47 +84,45 @@ export function llmDecider(config: Config): Decider {
   return {
     name: `llm (${config.decider.model})`,
 
-    async pieces(view, candidates) {
-      const reply = await ask(
-        config,
-        endpoint,
-        `${describe(view)}\n\n` +
-          `Your pieces stand on: ${candidates.join(", ")}.\n` +
-          "Rank every one of those squares, the piece you most want to move " +
-          "first. You cannot see which pieces have legal moves, so a ranking " +
-          "is all that is wanted — the program will take the first one that " +
-          "can actually move.\n" +
-          'Answer as JSON: {"squares": ["e2", "g1", ...]}, using only the ' +
-          "squares listed above.",
-      );
-      return squaresFrom(reply, "squares", candidates);
-    },
-
-    async destination(view, from, lit) {
-      const reply = await ask(
-        config,
-        endpoint,
-        `${describe(view)}\n\n` +
-          `You have picked up the piece on ${from}. The legal destinations ` +
-          `for it are: ${lit.join(", ")}. That list is complete and every ` +
-          "square in it is legal.\n" +
-          "Choose the one you judge best.\n" +
-          'Answer as JSON: {"to": "e4"}, using one of the squares listed above.',
-      );
-      // A ranking of one: the first offered square it named.
-      return squaresFrom(reply, "to", lit)[0] as string;
+    async move(choice) {
+      const reply = await ask(config, endpoint, question(choice));
+      return moveFrom(reply, choice.moves);
     },
   };
 }
 
-/** The board as the model is told it, in the terms `GLOSSARY.md` uses. */
-function describe(view: BoardView): string {
-  return (
-    `You are playing ${view.own} in a game of chess. It is your move.\n` +
-    `Piece placement, in the board field of FEN: ${view.placement}\n` +
-    (view.inCheck ? "You are in check.\n" : "") +
-    UNKNOWNS
-  );
+/** The whole question, in the terms `GLOSSARY.md` uses.
+ *
+ * No Move is written out as an example. A small model copies one: shown
+ * `{"move": "e2e4"}` it answered `e2e4` to every Position, which is unusable
+ * on every Turn where that Move is not legal — so the shape is named with a
+ * placeholder and the only real Moves in here are the offered ones. Exported
+ * for `llm.test.ts`, which is what holds that line.
+ */
+export function question(choice: Choice): string {
+  return [
+    `You are playing ${choice.own} in a game of chess. It is your move.`,
+    `Position, in FEN: ${choice.position}`,
+    describePieces(choice.position),
+    `Your clock: ${choice.clocks.own}. Your opponent's clock: ${choice.clocks.opponent}.`,
+    "",
+    `Your legal moves, in UCI, and this list is complete: ${choice.moves.join(", ")}.`,
+    // Named as unknown rather than left out. An empty list would read as "your
+    // opponent has no replies", which while you are in check is the opposite of
+    // the truth — see `rules.ts`.
+    choice.opponentMoves === null
+      ? "Your opponent's replies are unknown (you are in check)."
+      : `Your opponent could then reply with: ${choice.opponentMoves.join(", ")}.`,
+    "",
+    OBJECTIVE,
+    PACE,
+    UNKNOWNS,
+    "",
+    'Answer as JSON with a single key "move", whose value is one of your legal ' +
+      'moves copied exactly as it is written above: {"move": "<one of the moves ' +
+      'above>"}. A promotion is five characters, the last being the piece the ' +
+      "pawn becomes.",
+  ].join("\n");
 }
 
 /** One question, retried while the failure looks temporary.

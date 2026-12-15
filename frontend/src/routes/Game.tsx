@@ -241,7 +241,10 @@ function GameScreen({ game }: GameScreenProps) {
         </p>
       )}
 
-      <div className="game-board">
+      {/* `data-fen` is the one fact rendered for a Bot rather than a person
+          (ADR-0013). It is the painted Position — what is on the screen — so a
+          Bot reading it and a User reading the board are told the same thing. */}
+      <div className="game-board" data-fen={fen}>
         <Chessboard options={options} />
 
         {promoting !== null && (

@@ -1,41 +1,24 @@
 /** Turning what the page says into what the Bot acts on.
  *
- * Both functions here are pure, and they are the only two readings in the Bot
- * with any reasoning in them — everything else under `page/` is a selector and
- * a `textContent`. They live outside `page/` because neither knows a class
- * name: they are handed what was read and answer what it means.
+ * Pure, and it knows no class name: it is handed what was read and answers what
+ * it means, which is why it sits outside `page/`. The chess of it lives in
+ * `decider/rules.ts`; what is left here is the wording of a Result.
  */
-
-/** Every square's paint — the `style` attribute `squareStyles` lands on —
- *  keyed by the square it belongs to. `page/board.ts` reads it. */
-export type SquareStyles = Record<string, string>;
-
-/** The squares the app lit up as destinations for the piece on `selected`.
- *
- * A diff and not a test for "has a style", because every square is styled
- * unconditionally — `width: 100%; height: 100%` at rest, before anything is
- * selected — so "non-empty" would name the whole board. What a selection
- * changes is the handful of squares the app repainted: the one selected, which
- * is excluded, and the destinations, which are the answer. A piece with no
- * Moves changes nothing but its own square.
- *
- * Reading them off the paint rather than computing them is deliberate: the app
- * already knows the legal Moves, and a second rules engine in here would be
- * one more thing to keep in step with the server, which is the authority over
- * both — ADR-0002.
- */
-export function litDestinations(
-  before: SquareStyles,
-  after: SquareStyles,
-  selected: string,
-): string[] {
-  return Object.keys(after).filter(
-    (square) => square !== selected && after[square] !== before[square],
-  );
-}
 
 /** The two Colours a Player plays as. */
 export type Colour = "white" | "black";
+
+/** Both Players' Clocks, as the header renders them: `mm:ss`.
+ *
+ * Read as the screen says them rather than as milliseconds. The app holds the
+ * server's figure in a store and renders this, and reading the store is the one
+ * thing the Bot may not do (`spec.md#the-ui-is-the-only-interface`) — so these
+ * are a second behind at worst, which is a **Clock** and not a stopwatch.
+ */
+export type Clocks = {
+  own: string;
+  opponent: string;
+};
 
 /** The `.game-ending` text, said the way the log says it.
  *
