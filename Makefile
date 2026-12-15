@@ -178,3 +178,113 @@ tf-check: ## Prove SSH login works and the box has the compute asked for
 
 tf-down: ## Destroy the box — it costs money while it exists
 	$(TF) destroy
+
+# --- infra: vLLM on the box, reached over SSM ---
+#
+# There is no vllm-down. `make tf-down` destroys the box, which is the only
+# teardown that stops the bill; stopping the unit would leave the box running.
+#
+# vllm-up and vllm-tunnel need the AWS CLI *and* session-manager-plugin, a
+# separate install that is not there by default. Both check for both and print
+# the install command without installing anything — the stance `make
+# ollama-check` takes. vllm-check needs neither: it talks to the near end of the
+# tunnel, on this laptop, with curl.
+.PHONY: vllm-up vllm-tunnel vllm-check ssm-deps
+
+VLLM_PORT := 8000
+
+# No `## `: a dependency, not something a person types.
+ssm-deps:
+	@if ! command -v aws >/dev/null 2>&1; then \
+		echo "no AWS CLI on PATH"; \
+		echo "  install:  brew install awscli"; \
+		exit 1; \
+	fi; \
+	if ! command -v session-manager-plugin >/dev/null 2>&1; then \
+		echo "no session-manager-plugin on PATH — the AWS CLI alone cannot open an SSM session"; \
+		echo "  install:  brew install --cask session-manager-plugin"; \
+		exit 1; \
+	fi
+
+# The script goes over as base64 so that nothing in it has to survive JSON
+# quoting twice. The exit status is read and reported: a target that printed a
+# command's output without checking how it ended is the mistake
+# infra/ssh-check.sh made once.
+vllm-up: ssm-deps ## Install and start vLLM on the box (pushes infra/provision-vllm.sh over SSM)
+	@set -euo pipefail; \
+	id=$$($(TF) output -raw instance_id); \
+	script=$$(base64 < infra/provision-vllm.sh | tr -d '\n'); \
+	echo "pushing infra/provision-vllm.sh to $$id"; \
+	cmd=$$(aws ssm send-command \
+		--instance-ids "$$id" \
+		--document-name AWS-RunShellScript \
+		--comment "provision vllm" \
+		--timeout-seconds 600 \
+		--parameters executionTimeout=3600,commands="[\"echo $$script | base64 -d > /tmp/provision-vllm.sh\",\"bash /tmp/provision-vllm.sh\"]" \
+		--query Command.CommandId --output text); \
+	echo "command $$cmd — a first run fetches ~6.4G of weights, so give it twenty minutes"; \
+	waited=0; \
+	while :; do \
+		status=$$(aws ssm get-command-invocation --command-id "$$cmd" --instance-id "$$id" --query Status --output text 2>/dev/null || echo Unreadable); \
+		case "$$status" in \
+			Pending|InProgress|Delayed|Unreadable) printf '.'; sleep 10; waited=$$((waited + 10)) ;; \
+			*) echo; break ;; \
+		esac; \
+		if [ "$$waited" -ge 1800 ]; then \
+			echo; \
+			echo "FAIL: gave up after 30 minutes with the command still $$status."; \
+			echo "  A status that never moves usually means this is not reading the box at all:"; \
+			echo "    aws ssm get-command-invocation --command-id $$cmd --instance-id $$id"; \
+			echo "    aws ssm describe-instance-information   # does SSM see the box?"; \
+			exit 1; \
+		fi; \
+	done; \
+	aws ssm get-command-invocation --command-id "$$cmd" --instance-id "$$id" \
+		--query StandardOutputContent --output text; \
+	if [ "$$status" != Success ]; then \
+		aws ssm get-command-invocation --command-id "$$cmd" --instance-id "$$id" \
+			--query StandardErrorContent --output text; \
+		echo "FAIL: provision ended $$status"; \
+		exit 1; \
+	fi; \
+	echo "vLLM is serving. Next: make vllm-tunnel, in its own terminal"
+
+# Foreground and blocking, like bot-login, for the reason ADR-0011 gives: a
+# backgrounded session that dies quietly is indistinguishable from a slow
+# Decider, and ADR-0008 turns a slow Decider into a lost Game.
+vllm-tunnel: ssm-deps ## Forward box:8000 to localhost:8000 (foreground — Ctrl-C ends it)
+	@set -euo pipefail; \
+	id=$$($(TF) output -raw instance_id); \
+	echo "box:$(VLLM_PORT) -> localhost:$(VLLM_PORT) on $$id — Ctrl-C to end"; \
+	aws ssm start-session \
+		--target "$$id" \
+		--document-name AWS-StartPortForwardingSession \
+		--parameters '{"portNumber":["$(VLLM_PORT)"],"localPortNumber":["$(VLLM_PORT)"]}'
+
+# Never installs, never pulls. Reads BOT_DECIDER_MODEL out of .env the way
+# ollama-check does, because that is the name the Bot will actually ask the
+# gateway for. The two failures — nothing answering, and a box serving
+# something else — are reported separately and never as each other, which is
+# what ssh-check.sh learned the hard way.
+vllm-check: ## Check the tunnel is up and the box serves the model the Decider asks for
+# The fallback with no .env is this target's own model and not .env.example's
+# committed llama3.2:3b, which is the one place it reads differently from
+# ollama-check: a box serving the laptop's Ollama tag would be a wrong answer
+# here, not a passing one.
+	@model=$$(grep -E '^BOT_DECIDER_MODEL=' .env 2>/dev/null | tail -1 | cut -d= -f2-); \
+	model=$${model:-llama3.2-3b-vllm-ec2}; \
+	if ! served=$$(curl -fsS --max-time 10 http://localhost:$(VLLM_PORT)/v1/models 2>/dev/null); then \
+		echo "no tunnel: nothing answers http://localhost:$(VLLM_PORT)/v1/models"; \
+		echo "  box:      make tf-up"; \
+		echo "  serving:  make vllm-up"; \
+		echo "  tunnel:   make vllm-tunnel   (leave it running in its own terminal)"; \
+		exit 1; \
+	fi; \
+	if ! echo "$$served" | grep -q "\"$$model\""; then \
+		names=$$(echo "$$served" | sed -n 's/.*"id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p'); \
+		echo "the tunnel is up, but the box is not serving $$model"; \
+		echo "  it serves:                    $${names:-nothing}"; \
+		echo "  BOT_DECIDER_MODEL asks for:   $$model"; \
+		exit 1; \
+	fi; \
+	echo "the box is serving $$model"

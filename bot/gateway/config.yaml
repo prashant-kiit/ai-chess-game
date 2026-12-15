@@ -37,6 +37,32 @@ model_list:
       model: ollama/llama3.2:3b
       api_base: http://host.docker.internal:11434
 
+  # --- the same weights on the EC2 box, served by vLLM ---
+  #
+  # Not llama3.2:3b. Same weights, bf16 safetensors instead of a Q4_K_M GGUF, a
+  # different engine, different tokens, four times the memory — a different
+  # Decider, which is why it has a different model_name. See
+  # docs/adr/0012-the-remote-model-is-not-the-laptops-model.md.
+  #
+  # api_base points back out at this laptop — host.docker.internal:8000 is the
+  # near end of the SSM port-forwarding session, not something running locally,
+  # and the same Docker Desktop resolution the Ollama entry above relies on
+  # (on Linux, the `extra_hosts` line or 172.17.0.1 noted there applies here
+  # too, with port 8000). It is a constant on purpose: the box has no Elastic
+  # IP, so its public address changes on every `make tf-up`, and no file a
+  # person maintains should name it (ADR-0011). The tunnel must be up — `make
+  # vllm-tunnel` — or this entry fails with a connection error the litellm logs
+  # name plainly.
+  #
+  # api_key is a placeholder because LiteLLM's OpenAI route requires the field.
+  # vLLM on the box is started with no --api-key: nothing but the tunnel can
+  # reach it.
+  - model_name: llama3.2-3b-vllm-ec2
+    litellm_params:
+      model: openai/llama3.2-3b-vllm-ec2
+      api_base: http://host.docker.internal:8000/v1
+      api_key: dummy
+
   # --- the hosted models: kept, but nothing points at them ---
   #
   # Reachable only if OPENAI_API_KEY is set, which it need not be while the

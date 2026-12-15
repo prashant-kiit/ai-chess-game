@@ -93,8 +93,12 @@ resource "aws_instance" "this" {
 
   associate_public_ip_address = true
 
-  # No iam_instance_profile. The box holds no AWS permissions at all; one gets
-  # attached when it genuinely needs S3 or ECR, and not before.
+  # Exactly one permission set, and it is the way in: the SSM agent needs it to
+  # register, which is what makes `make vllm-up` and `make vllm-tunnel` work
+  # without opening a port. See
+  # docs/adr/0011-the-remote-decider-is-reached-over-ssm.md, which reverses the
+  # "the box holds no AWS permissions at all" line that stood here.
+  iam_instance_profile = aws_iam_instance_profile.ssm.name
 
   # IMDSv2 required, not optional: with tokens optional, any request-forgery
   # bug on this box reads the instance's credentials over plain HTTP.
@@ -113,4 +117,35 @@ resource "aws_instance" "this" {
   # No user_data. This is a bare box by decision: a boot script that half-fails
   # still lets you log in, which would make the SSH check answer a different
   # question than the one it is asked. Provisioning is its own issue.
+}
+
+# --- SSM: the only way in that this feature uses ---
+#
+# The SSM agent on the box registers itself with Systems Manager using the
+# instance's own credentials, so reaching the Decider over a port-forwarding
+# session (docs/adr/0011-the-remote-decider-is-reached-over-ssm.md) costs the
+# box an IAM role. AmazonSSMManagedInstanceCore and nothing else: no S3, no
+# ECR, no logs. The weights come off HuggingFace over open egress, not out of
+# this account, so the box needs no read access to anything in it.
+resource "aws_iam_role" "ssm" {
+  name = var.name
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Action    = "sts:AssumeRole"
+      Principal = { Service = "ec2.amazonaws.com" }
+    }]
+  })
+}
+
+resource "aws_iam_role_policy_attachment" "ssm" {
+  role       = aws_iam_role.ssm.name
+  policy_arn = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
+}
+
+resource "aws_iam_instance_profile" "ssm" {
+  name = var.name
+  role = aws_iam_role.ssm.name
 }
