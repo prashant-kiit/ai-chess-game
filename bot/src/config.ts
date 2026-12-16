@@ -14,7 +14,7 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { DECIDER_NAMES } from "./decider/index.ts";
+import { DECIDER_NAMES, isDeciderKind } from "./decider/index.ts";
 import { PART_NAMES } from "./part/index.ts";
 
 /** Where `.env` is: the repo root, two levels up from `bot/src/`. */
@@ -45,25 +45,45 @@ export function partPrefix(part: string): string {
   return `${part.toUpperCase()}_BOT_`;
 }
 
-/** Which Decider to consult, and what it needs to reach a gateway.
+/** Which Decider to consult, and what that Decider needs.
  *
- * `kind` is the only field the random Decider reads. The rest are the gateway's
- * address and are required only when `kind` is not `random`: a Bot asked for an
- * LLM with no model named would otherwise fail at the first Move, several
- * minutes after the mistake was made.
+ * A union on `kind` and not one flat record. It was flat while the only Decider
+ * with any config was the LLM one, and `readDecider` carried a `needsGateway`
+ * branch to say which of the four gateway fields `random` was allowed to skip.
+ * A third Decider needing none of the four and one of its own would have made
+ * that record a lie about every run: an **Engine** has no base URL, and a
+ * `random` run has no timeout.
+ *
+ * Each arm is required in full. A Bot asked for an LLM with no model named, or
+ * for an Engine at an impossible skill, fails at startup rather than at the
+ * first Move several minutes later.
  */
-export type DeciderConfig = {
-  /** A name from the registry in `decider/index.ts`. */
-  kind: string;
-  /** An OpenAI-compatible base, ending in `/v1`. The Bot knows no provider. */
-  baseUrl: string;
-  model: string;
-  /** The **gateway's** key, not a provider's — empty for a local gateway, and
-   *  then no `Authorization` header is sent at all. The provider's key lives in
-   *  the gateway's own environment and the Bot never sees it. */
-  key: string;
-  timeoutMs: number;
-};
+export type DeciderConfig =
+  /** Nothing to configure: it looks at the list of Moves and at nothing else. */
+  | { kind: "random" }
+  | {
+      kind: "llm";
+      /** An OpenAI-compatible base, ending in `/v1`. The Bot knows no provider. */
+      baseUrl: string;
+      model: string;
+      /** The **gateway's** key, not a provider's — empty for a local gateway,
+       *  and then no `Authorization` header is sent at all. The provider's key
+       *  lives in the gateway's own environment and the Bot never sees it. */
+      key: string;
+      timeoutMs: number;
+    }
+  | {
+      kind: "stockfish";
+      /** Stockfish's own `Skill Level`, 0-20. The only strength dial that is
+       *  configurable; search depth is fixed in `decider/stockfish.ts`
+       *  (`.scratch/stockfish-decider/spec.md#how-strong-it-plays`). */
+      skill: number;
+      timeoutMs: number;
+    };
+
+/** `DECIDER_SKILL`'s bounds, which are Stockfish's own. */
+const SKILL_MIN = 0;
+const SKILL_MAX = 20;
 
 export type Config = {
   /** A name from the registry in `part/index.ts`: which half of a Bot-vs-Bot
@@ -142,31 +162,54 @@ export function configFrom(env: Env): Config {
  */
 function readDecider(env: Env, part: string): DeciderConfig {
   const kind = own(env, part, "DECIDER") ?? "random";
-  if (!DECIDER_NAMES.includes(kind)) {
+  if (!isDeciderKind(kind)) {
     throw new Error(
       `${partPrefix(part)}DECIDER is not one of ${DECIDER_NAMES.join(", ")}: ${kind}`,
     );
   }
 
-  // The random Decider reaches no gateway, so demanding an address for it would
-  // make every existing `.env` invalid for nothing.
-  const needsGateway = kind !== "random";
+  // Each arm reads its own keys and no others. The random Decider reads none,
+  // so demanding a gateway address for it would make every existing `.env`
+  // invalid for nothing.
+  if (kind === "llm") {
+    return {
+      kind,
+      baseUrl: trimSlash(ownRequired(env, part, "DECIDER_BASE_URL")),
+      model: ownRequired(env, part, "DECIDER_MODEL"),
+      // No default and no complaint: a local gateway wants no key, and a remote
+      // one saying 401 names itself more clearly than a guess here could.
+      key: own(env, part, "DECIDER_KEY") ?? "",
+      timeoutMs: numberFrom(env, `${partPrefix(part)}DECIDER_TIMEOUT_MS`, 20_000),
+    };
+  }
 
-  return {
-    kind,
-    baseUrl: trimSlash(
-      needsGateway
-        ? ownRequired(env, part, "DECIDER_BASE_URL")
-        : own(env, part, "DECIDER_BASE_URL") ?? "",
-    ),
-    model: needsGateway
-      ? ownRequired(env, part, "DECIDER_MODEL")
-      : own(env, part, "DECIDER_MODEL") ?? "",
-    // No default and no complaint: a local gateway wants no key, and a remote
-    // one saying 401 names itself more clearly than a guess here could.
-    key: own(env, part, "DECIDER_KEY") ?? "",
-    timeoutMs: numberFrom(env, `${partPrefix(part)}DECIDER_TIMEOUT_MS`, 20_000),
-  };
+  if (kind === "stockfish") {
+    return {
+      kind,
+      skill: readSkill(env, part),
+      // Shorter than the LLM's twenty: a fixed-depth search that has not
+      // answered in ten seconds is an engine in trouble, not one thinking.
+      timeoutMs: numberFrom(env, `${partPrefix(part)}DECIDER_TIMEOUT_MS`, 10_000),
+    };
+  }
+
+  return { kind: "random" };
+}
+
+/** `Skill Level`, refused rather than clamped.
+ *
+ * Strength is the only thing this Decider is configured on, so a `21` quietly
+ * becoming `20` is a run whose strength nobody chose — the stance `DECIDER` and
+ * `BOT_PART` already take on a name that is not in their registry. The range is
+ * in the message because `numberFrom` alone would accept both `21` and `7.5`.
+ */
+function readSkill(env: Env, part: string): number {
+  const key = `${partPrefix(part)}DECIDER_SKILL`;
+  const skill = numberFrom(env, key, SKILL_MIN);
+  if (!Number.isInteger(skill) || skill > SKILL_MAX) {
+    throw new Error(`${key} is not a whole number from ${SKILL_MIN} to ${SKILL_MAX}: ${skill}`);
+  }
+  return skill;
 }
 
 /** Name the rename, for the first old key still sitting beside a missing new

@@ -49,9 +49,11 @@ async function main(): Promise<void> {
   // now than at the first Move several minutes into a Game.
   const part = partFrom(config);
   const decider = deciderFrom(config);
-  log(
-    `part ${part.name}, decider ${decider.name}${config.decider.kind === "random" ? "" : ` via ${config.decider.baseUrl}`}`,
-  );
+  // Whatever else is worth saying about a Decider is in its own `name`: this
+  // line used to append the gateway for anything that was not `random`, which
+  // was a two-Decider assumption and became a wrong one with the Engine, which
+  // has no gateway at all.
+  log(`part ${part.name}, decider ${decider.name}`);
 
   // Before the browser: a second Bot on one account would only displace this
   // one's socket, and refusing to start is cheaper than opening a window to

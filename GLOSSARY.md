@@ -50,8 +50,12 @@ The **Part** the **Candidate** is measured against: the **Bot** that sends the *
 _Avoid_: Control, reference, opponent bot, old bot, B
 
 **Decider**:
-What a **Bot** consults to choose its **Move** — the random one, an LLM reached through a **Gateway**, or anything later. Exactly one Decider is active for a run, and it is the only thing that chooses: a Decider never defers to another. A Decider chooses among **Moves** a chess library has shown to be legal, and is still never the authority on legality: the server is, and a **Move** the server refuses is excluded and the choice made again.
+What a **Bot** consults to choose its **Move** — the random one, an LLM reached through a **Gateway**, an **Engine**, or anything later. Exactly one Decider is active for a run, and it is the only thing that chooses: a Decider never defers to another. A Decider chooses among **Moves** a chess library has shown to be legal, and is still never the authority on legality: the server is, and a **Move** the server refuses is excluded and the choice made again.
 _Avoid_: inference layer, strategy, policy, brain, move selector
+
+**Engine**:
+A **Decider** that is a chess program searching the **Position** for itself. It reaches no **Gateway**, knows no model and asks nothing over a network: it is handed a Position and answers with a **Move** of its own reasoning. How strong it plays is a setting of the run, and being an Engine says nothing about which **Part** consults one.
+_Avoid_: AI, bot, computer, opponent, Stockfish — Stockfish is one Engine, not the concept.
 
 **Gateway**:
 The one address a **Decider** asks when it consults an LLM. It speaks a single HTTP shape and decides for itself which model answers — a service on the same machine or a vendor's API, interchangeably. A **Bot** knows the Gateway's address and a model's name, and never a provider: which one answers cannot change the Bot.

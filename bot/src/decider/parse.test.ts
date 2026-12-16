@@ -7,7 +7,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { Unusable, moveFrom } from "./parse.ts";
+import { Unusable } from "./failures.ts";
+import { moveFrom } from "./parse.ts";
 
 const OFFERED = ["e2e4", "e2e3", "g1f3", "g1h3", "e7e8q", "e7e8n"];
 

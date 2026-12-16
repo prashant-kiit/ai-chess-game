@@ -79,7 +79,7 @@ nuke: ## Stop everything and DELETE the database volume
 # bot-login and bot-resume run on the host, not in a container — a headful
 # browser needs a display. Only seed-bot goes through the backend container.
 
-.PHONY: seed-bot bot-deps bot-login bot-logout bot-resume gateway-up gateway-down bot-login-llm ollama-check
+.PHONY: seed-bot bot-deps bot-login bot-logout bot-resume gateway-up gateway-down bot-login-llm bot-login-stockfish ollama-check
 
 BOT_DIR := bot
 
@@ -161,6 +161,13 @@ gateway-down:
 # not there and exits — which is what it does.
 bot-login-llm: bot-deps ## Run the Bot with the LLM Decider instead of random
 	cd $(BOT_DIR) && BOT_PART=$(PART) $(PART_UPPER)_BOT_DECIDER=llm npm start
+
+# No gateway-up beside it and no stockfish-check: an Engine reaches no gateway,
+# which is most of the point of having one, and the engine is an npm dependency
+# rather than a host service somebody has to start. A missing one says so and
+# names `cd bot && npm install`.
+bot-login-stockfish: bot-deps ## Run the Bot with the Stockfish Decider instead of random
+	cd $(BOT_DIR) && BOT_PART=$(PART) $(PART_UPPER)_BOT_DECIDER=stockfish npm start
 
 # --- infra: the ephemeral base box (infra/) ---
 #

@@ -15,11 +15,12 @@
  * (`.scratch/llm-decider/spec.md#exactly-one-decider`).
  */
 
-import type { Config } from "../config.ts";
+import type { DeciderConfig } from "../config.ts";
 import { Fatal } from "../fatal.ts";
 import { log } from "../log.ts";
 import { sleep } from "../page/waits.ts";
-import { Unusable, moveFrom } from "./parse.ts";
+import { Transient, Unusable } from "./failures.ts";
+import { moveFrom } from "./parse.ts";
 import { describePieces } from "./rules.ts";
 import type { Choice, Decider } from "./types.ts";
 
@@ -71,18 +72,15 @@ const PACE =
   "Your clock is running while you think. If it is low, answer quickly with a " +
   "sound move rather than reasoning longer for a better one.";
 
-/** A reply that may be worth asking for again — a timeout, a rate limit, a
- *  gateway having a bad minute, or an answer nothing could be read out of.
- *  Distinct from `Fatal`, which is a premise that will not improve. */
-export class Transient extends Error {
-  override readonly name = "Transient";
-}
+type LlmConfig = Extract<DeciderConfig, { kind: "llm" }>;
 
-export function llmDecider(config: Config): Decider {
-  const endpoint = `${config.decider.baseUrl}/chat/completions`;
+export function llmDecider(config: LlmConfig): Decider {
+  const endpoint = `${config.baseUrl}/chat/completions`;
 
   return {
-    name: `llm (${config.decider.model})`,
+    // The gateway included: it is the other half of what was asked, and
+    // `main.ts` no longer knows one Decider's config from another's.
+    name: `llm (${config.model}) via ${config.baseUrl}`,
 
     async move(choice) {
       const reply = await ask(config, endpoint, question(choice));
@@ -130,7 +128,7 @@ export function question(choice: Choice): string {
  * Every attempt is logged, because a Bot that has gone quiet in front of a
  * watching operator is indistinguishable from a Bot that has hung.
  */
-async function ask(config: Config, endpoint: string, question: string): Promise<string> {
+async function ask(config: LlmConfig, endpoint: string, question: string): Promise<string> {
   let backoff = FIRST_BACKOFF_MS;
 
   for (let attempt = 1; ; attempt += 1) {
@@ -152,8 +150,8 @@ async function ask(config: Config, endpoint: string, question: string): Promise<
 }
 
 /** One POST, and the message text out of it. */
-async function askOnce(config: Config, endpoint: string, question: string): Promise<string> {
-  const { model, key, timeoutMs } = config.decider;
+async function askOnce(config: LlmConfig, endpoint: string, question: string): Promise<string> {
+  const { model, key, timeoutMs } = config;
 
   let response: Response;
   try {
@@ -185,7 +183,7 @@ async function askOnce(config: Config, endpoint: string, question: string): Prom
       throw new Error(`timed out after ${timeoutMs}ms`);
     }
     throw new Fatal(
-      `cannot reach the decider gateway at ${config.decider.baseUrl} — run make gateway-up`,
+      `cannot reach the decider gateway at ${config.baseUrl} — run make gateway-up`,
     );
   }
 

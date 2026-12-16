@@ -8,8 +8,7 @@ import type { Page } from "playwright";
 
 import { choiceFrom } from "./decider/choice.ts";
 import type { Decider } from "./decider/index.ts";
-import { Transient } from "./decider/llm.ts";
-import { Unusable } from "./decider/parse.ts";
+import { Transient, Unusable } from "./decider/failures.ts";
 import { log } from "./log.ts";
 import * as board from "./page/board.ts";
 import * as header from "./page/header.ts";

@@ -112,3 +112,57 @@ test("a BOT_PART nobody implements is refused with the ones that are", () => {
     /BOT_PART is not one of candidate, baseline: baselien/,
   );
 });
+
+test("a Decider nobody implements is refused with the ones that are", () => {
+  assert.throws(
+    () => configFrom({ ...MIGRATED, CANDIDATE_BOT_DECIDER: "lmm" }),
+    /CANDIDATE_BOT_DECIDER is not one of random, llm, stockfish: lmm/,
+  );
+});
+
+test("the Engine's skill defaults to the floor", () => {
+  const config = configFrom({ ...MIGRATED, CANDIDATE_BOT_DECIDER: "stockfish" });
+
+  // Narrowed rather than asserted on directly: `decider` is a union now, and a
+  // test that reached for `.skill` on the wrong arm would not compile.
+  assert.equal(config.decider.kind, "stockfish");
+  if (config.decider.kind !== "stockfish") return;
+  assert.equal(config.decider.skill, 0);
+  assert.equal(config.decider.timeoutMs, 10_000);
+});
+
+test("the Engine takes a skill, and refuses one outside the range", () => {
+  const env = { ...MIGRATED, CANDIDATE_BOT_DECIDER: "stockfish" };
+
+  const config = configFrom({ ...env, CANDIDATE_BOT_DECIDER_SKILL: "7" });
+  assert.equal(config.decider.kind === "stockfish" && config.decider.skill, 7);
+
+  // Refused and not clamped: strength is the only thing this Decider is
+  // configured on, so a 21 quietly becoming 20 is a run whose strength nobody
+  // chose.
+  const range = /CANDIDATE_BOT_DECIDER_SKILL is not a whole number from 0 to 20/;
+  assert.throws(() => configFrom({ ...env, CANDIDATE_BOT_DECIDER_SKILL: "21" }), range);
+  assert.throws(() => configFrom({ ...env, CANDIDATE_BOT_DECIDER_SKILL: "7.5" }), range);
+  // Negative and non-numeric are `numberFrom`'s own refusals, which say the key
+  // is not a number at all.
+  assert.throws(
+    () => configFrom({ ...env, CANDIDATE_BOT_DECIDER_SKILL: "-1" }),
+    /CANDIDATE_BOT_DECIDER_SKILL is not a number: -1/,
+  );
+  assert.throws(
+    () => configFrom({ ...env, CANDIDATE_BOT_DECIDER_SKILL: "strong" }),
+    /CANDIDATE_BOT_DECIDER_SKILL is not a number: strong/,
+  );
+});
+
+test("the random Decider reads neither of the Engine's keys", () => {
+  // It reaches no gateway and runs no engine, so an `.env` carrying somebody
+  // else's keys is not a reason to refuse a random run.
+  const config = configFrom({
+    ...MIGRATED,
+    CANDIDATE_BOT_DECIDER_SKILL: "99",
+    CANDIDATE_BOT_DECIDER_TIMEOUT_MS: "nonsense",
+  });
+
+  assert.deepEqual(config.decider, { kind: "random" });
+});

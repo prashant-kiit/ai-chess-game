@@ -3,7 +3,7 @@
 A **Bot** that plays as a second **User** by driving the real UI in a headful
 browser. It logs in, plays legal **Moves** on its **Turn**, and goes back to
 watching when the **Game** is **Finished**. How it chooses a **Move** is its
-**Decider**: random by default, or an LLM — see *Deciders* below.
+**Decider**: random by default, or an LLM, or Stockfish — see *Deciders* below.
 
 How a **Game** begins is its **Part**, and there are two. The **Candidate**
 waits for an **Invite** and always **Accepts** — which is what every Bot did
@@ -69,9 +69,11 @@ end of the root `Makefile`:
 | `make gateway-up` | starts the **Gateway**, for the LLM **Decider** |
 | `make ollama-check` | says whether Ollama is serving the model the **Gateway** will ask for |
 | `make bot-login-llm` | `bot-login` with the LLM **Decider** instead of random |
+| `make bot-login-stockfish` | `bot-login` with the Stockfish **Decider** instead of random |
 
-`PART=` goes on the six targets that are about *a* Bot — `bot-login`,
-`bot-logout`, `bot-resume`, `bot-login-llm`, `ollama-check` and `vllm-check` —
+`PART=` goes on the seven targets that are about *a* Bot — `bot-login`,
+`bot-logout`, `bot-resume`, `bot-login-llm`, `bot-login-stockfish`,
+`ollama-check` and `vllm-check` —
 and defaults to `candidate`: `make bot-logout PART=baseline` signals the
 Baseline's pidfile, `make ollama-check PART=baseline` greps the Baseline's model
 out of `.env`. `seed-bot` takes none because it seeds both, and `gateway-up`
@@ -124,8 +126,10 @@ The block is in two halves. The keys that **are** the Part carry a Part prefix �
 | Key | |
 | --- | --- |
 | `<PART>_BOT_USERNAME`, `<PART>_BOT_PASSWORD` | no defaults; the Bot refuses to start without them |
-| `<PART>_BOT_DECIDER` | `random` or `llm`, **per Part**: the Baseline may be `random` while the Candidate is `llm` |
-| `<PART>_BOT_DECIDER_BASE_URL`, `_MODEL`, `_KEY`, `_TIMEOUT_MS` | that Part's gateway; required only when its Decider is not `random` |
+| `<PART>_BOT_DECIDER` | `random`, `llm` or `stockfish`, **per Part**: the Baseline may be `stockfish` while the Candidate is `llm`. Any Part may consult any Decider |
+| `<PART>_BOT_DECIDER_BASE_URL`, `_MODEL`, `_KEY` | that Part's gateway; required when its Decider is `llm`, unread otherwise |
+| `<PART>_BOT_DECIDER_SKILL` | Stockfish's `Skill Level`, `0`-`20`, default `0`; refused outside that range |
+| `<PART>_BOT_DECIDER_TIMEOUT_MS` | how long that Part's Decider gets to answer: `20000` for `llm`, `10000` for `stockfish` |
 
 Four keys stay **unprefixed and shared**, because they describe the machine and
 the person watching it rather than a Part: `BOT_APP_URL`, `BOT_HEADFUL`,
@@ -179,6 +183,7 @@ Part, so a Bot-vs-Bot Game need not be a mirror match:
 | --- | --- |
 | `random` (default) | picking uniformly among the legal **Moves** |
 | `llm` | asking an LLM through a gateway, once, with every legal **Move** in front of it |
+| `stockfish` | an **Engine**: Stockfish, searching the **Position** itself |
 
 There is **no fallback**. With `llm` selected, a gateway that is down means
 the Bot waits and keeps asking — it never answers with a random **Move**. A
@@ -212,6 +217,39 @@ make bot-login-llm
 installs and pulls nothing. If the **Gateway** is not there, the Bot says so
 and exits non-zero rather than retrying an address that is wrong.
 
+### Stockfish
+
+```sh
+make bot-login-stockfish PART=baseline
+```
+
+Nothing to start and nothing to pull: the engine is the npm `stockfish` package,
+it arrives with `make bot-deps`, and it reaches no **Gateway** — which is most of
+the point of having one. The Bot runs the lite single-threaded WASM build as a
+child process speaking UCI, so a search never blocks the loop that is watching
+the board. A missing engine says so and names `cd bot && npm install`: `bot-deps`
+skips `npm install` on a tree that already has `node_modules`, so that is the
+likeliest first thing you see.
+
+`BASELINE_BOT_DECIDER=stockfish` is the default in `.env.example`, so a fresh
+clone gets a Bot-vs-Bot **Game** with no gateway and no model at all, and the
+**Candidate** is what you then point at one.
+
+Two things that read as bugs in a **Game** log and are not:
+
+- **It ignores both Clocks.** It searches to a depth fixed in
+  `src/decider/stockfish.ts` and never `go wtime … btime …`. A reference that
+  searched by wall-clock would play a different **Move** on a loaded laptop than
+  on an idle one, for reasons that have nothing to do with chess.
+- **It is not reproducible.** `Skill Level` weakens the engine by picking at
+  random among near-best moves, so the same **Position** does not give the same
+  **Move** twice. At skill 0 from the start Position the search reported
+  `pv e2e4` and the engine answered `bestmove e2e3`.
+
+`SKILL` is the only strength dial and defaults to `0`, its floor. Even there it
+beats a 3B model convincingly, and a **Baseline** that wins every Game in fifteen
+**Moves** measures a **Candidate** as precisely as a wall does.
+
 ### The model
 
 `<PART>_BOT_DECIDER_MODEL` defaults to **`llama3.2:3b`, served locally by
@@ -244,8 +282,11 @@ to, and a timeout that fires throws away a whole generation.
 
 ### Adding one
 
-`bot/src/decider/` — a file implementing `Decider` (one method, `move`), plus
-one line in `decider/index.ts`. Nothing else moves. A
+`bot/src/decider/` — a file implementing `Decider` (one method, `move`), plus a
+name in `KINDS` and a case in `deciderFrom`, both in `decider/index.ts`. If it
+needs config of its own, an arm on `DeciderConfig` in `config.ts`; `KINDS` is a
+record over that union's `kind`, so a Decider nobody named and a name that is
+not a Decider are both compile errors. Nothing else moves. A
 different model or provider is not even that: it is an entry in
 `bot/gateway/config.yaml` and a `<PART>_BOT_DECIDER_MODEL` pointing at it, because the
 Bot only speaks OpenAI-compatible HTTP to one address and knows no provider's
