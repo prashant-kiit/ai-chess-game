@@ -15,9 +15,6 @@ env: ## Create .env from .env.example if missing
 up: env ## Start all services in the background
 	$(COMPOSE) up -d
 
-down: ## Stop all containers
-	$(COMPOSE) stop
-
 down: ## Stop and remove containers (keeps the db volume)
 	$(COMPOSE) down
 
@@ -85,9 +82,19 @@ nuke: ## Stop everything and DELETE the database volume
 .PHONY: seed-bot bot-deps bot-login bot-logout bot-resume gateway-up gateway-down bot-login-llm ollama-check
 
 BOT_DIR := bot
-BOT_PID := $(BOT_DIR)/.run/bot.pid
 
-seed-bot: ## Create the Bot's user from the BOT_* block of .env
+# Which Part the bot-* targets act on: `candidate` (the default) or `baseline`.
+# `make bot-login` and `make bot-login PART=baseline` are the two terminals of
+# a Bot-vs-Bot game. There is deliberately no target that starts both, and no
+# `baseline-login` family — see `.scratch/bot-vs-bot/spec.md#running-it`.
+PART ?= candidate
+# Recursive, so a `PART=` on the command line is the one that gets upcased.
+PART_UPPER = $(shell echo $(PART) | tr a-z A-Z)
+BOT_PID = $(BOT_DIR)/.run/$(PART).pid
+
+# No PART: it seeds both Parts' Users, because two seed commands is a setup
+# step you forget once and then debug as a login failure.
+seed-bot: ## Create both Bots' users from the BOT_* block of .env
 	$(COMPOSE) exec backend python -m scripts.seed_bot
 
 # No `## `, so `make help` keeps to the four targets a person types. Neither
@@ -100,7 +107,7 @@ bot-deps:
 	@cd $(BOT_DIR) && npx playwright install chromium
 
 bot-login: bot-deps ## Run the Bot in the foreground: watch it play, Ctrl-C to disconnect
-	cd $(BOT_DIR) && npm start
+	cd $(BOT_DIR) && BOT_PART=$(PART) npm start
 
 bot-logout: ## Log the Bot out through the UI (SIGTERM to the recorded pid)
 	@pid=$$(cat $(BOT_PID) 2>/dev/null); \
@@ -114,7 +121,7 @@ bot-logout: ## Log the Bot out through the UI (SIGTERM to the recorded pid)
 	echo "SIGTERM to $$pid — it clicks Log out, waits for /login, then exits"
 
 bot-resume: bot-deps ## Like bot-login, but fail if no game is in progress
-	cd $(BOT_DIR) && BOT_EXPECT_GAME=1 npm start
+	cd $(BOT_DIR) && BOT_PART=$(PART) BOT_EXPECT_GAME=1 npm start
 
 gateway-up: ## Start the Bot's Decider gateway (needed by bot-login-llm)
 	$(COMPOSE) --profile llm up -d litellm
@@ -123,11 +130,13 @@ gateway-up: ## Start the Bot's Decider gateway (needed by bot-login-llm)
 # booting the gateway for you: a target that quietly downloaded two gigabytes
 # would be harder to reason about than one that names the command and stops.
 #
-# Reads BOT_DECIDER_MODEL out of .env, because that is the name the Bot will
-# actually ask the gateway for — checking a hardcoded one would pass while the
-# Bot asked for something that is not there.
+# Reads the Part's own DECIDER_MODEL out of .env, because that is the name the
+# Bot will actually ask the gateway for — checking a hardcoded one would pass
+# while the Bot asked for something that is not there. Running both Parts on
+# LLMs means running this twice, with PART= each time: they may be different
+# models on different gateways.
 ollama-check: ## Check Ollama is serving the model the Decider will ask for
-	@model=$$(grep -E '^BOT_DECIDER_MODEL=' .env 2>/dev/null | tail -1 | cut -d= -f2-); \
+	@model=$$(grep -E '^$(PART_UPPER)_BOT_DECIDER_MODEL=' .env 2>/dev/null | tail -1 | cut -d= -f2-); \
 	model=$${model:-llama3.2:3b}; \
 	if ! curl -fsS http://localhost:11434/api/tags >/dev/null 2>&1; then \
 		echo "no Ollama on http://localhost:11434"; \
@@ -151,7 +160,7 @@ gateway-down:
 # container would be harder to reason about than one that says the gateway is
 # not there and exits — which is what it does.
 bot-login-llm: bot-deps ## Run the Bot with the LLM Decider instead of random
-	cd $(BOT_DIR) && BOT_DECIDER=llm npm start
+	cd $(BOT_DIR) && BOT_PART=$(PART) $(PART_UPPER)_BOT_DECIDER=llm npm start
 
 # --- infra: the ephemeral base box (infra/) ---
 #
@@ -192,6 +201,13 @@ tf-down: ## Destroy the box — it costs money while it exists
 .PHONY: vllm-up vllm-tunnel vllm-check ssm-deps
 
 VLLM_PORT := 8000
+
+# 127.0.0.1 and never `localhost`. The backend publishes the same port 8000, and
+# Docker binds it on the IPv6 wildcard while session-manager-plugin binds IPv4
+# loopback only. `localhost` resolves to ::1 first on macOS, so a `localhost`
+# check reaches the backend, gets a 404 for /v1/models, and reports "no tunnel"
+# about a tunnel that is up and serving.
+VLLM_HOST := 127.0.0.1
 
 # No `## `: a dependency, not something a person types.
 ssm-deps:
@@ -261,9 +277,9 @@ vllm-tunnel: ssm-deps ## Forward box:8000 to localhost:8000 (foreground — Ctrl
 		--document-name AWS-StartPortForwardingSession \
 		--parameters '{"portNumber":["$(VLLM_PORT)"],"localPortNumber":["$(VLLM_PORT)"]}'
 
-# Never installs, never pulls. Reads BOT_DECIDER_MODEL out of .env the way
-# ollama-check does, because that is the name the Bot will actually ask the
-# gateway for. The two failures — nothing answering, and a box serving
+# Never installs, never pulls. Reads the Part's own DECIDER_MODEL out of .env
+# the way ollama-check does, because that is the name the Bot will actually ask
+# the gateway for. The two failures — nothing answering, and a box serving
 # something else — are reported separately and never as each other, which is
 # what ssh-check.sh learned the hard way.
 vllm-check: ## Check the tunnel is up and the box serves the model the Decider asks for
@@ -271,10 +287,10 @@ vllm-check: ## Check the tunnel is up and the box serves the model the Decider a
 # committed llama3.2:3b, which is the one place it reads differently from
 # ollama-check: a box serving the laptop's Ollama tag would be a wrong answer
 # here, not a passing one.
-	@model=$$(grep -E '^BOT_DECIDER_MODEL=' .env 2>/dev/null | tail -1 | cut -d= -f2-); \
+	@model=$$(grep -E '^$(PART_UPPER)_BOT_DECIDER_MODEL=' .env 2>/dev/null | tail -1 | cut -d= -f2-); \
 	model=$${model:-llama3.2-3b-vllm-ec2}; \
-	if ! served=$$(curl -fsS --max-time 10 http://localhost:$(VLLM_PORT)/v1/models 2>/dev/null); then \
-		echo "no tunnel: nothing answers http://localhost:$(VLLM_PORT)/v1/models"; \
+	if ! served=$$(curl -fsS --max-time 10 http://$(VLLM_HOST):$(VLLM_PORT)/v1/models 2>/dev/null); then \
+		echo "no tunnel: nothing answers http://$(VLLM_HOST):$(VLLM_PORT)/v1/models"; \
 		echo "  box:      make tf-up"; \
 		echo "  serving:  make vllm-up"; \
 		echo "  tunnel:   make vllm-tunnel   (leave it running in its own terminal)"; \
@@ -284,7 +300,7 @@ vllm-check: ## Check the tunnel is up and the box serves the model the Decider a
 		names=$$(echo "$$served" | sed -n 's/.*"id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p'); \
 		echo "the tunnel is up, but the box is not serving $$model"; \
 		echo "  it serves:                    $${names:-nothing}"; \
-		echo "  BOT_DECIDER_MODEL asks for:   $$model"; \
+		echo "  $(PART_UPPER)_BOT_DECIDER_MODEL asks for:   $$model"; \
 		exit 1; \
 	fi; \
 	echo "the box is serving $$model"

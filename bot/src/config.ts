@@ -3,6 +3,11 @@
  * The same block the seed script reads (`spec.md#config`), out of the repo's
  * own `.env` rather than a file of the Bot's own, so the credentials it logs
  * in with cannot drift from the ones `make seed-bot` created.
+ *
+ * The block is in two halves. The keys that *are* the Part — credentials and
+ * the Decider — carry a Part prefix and have no shared fallback. The four that
+ * describe the machine and the person watching it are shared, and take a Part
+ * prefix only as an override (`.scratch/bot-vs-bot/spec.md#config`).
  */
 
 import { readFileSync } from "node:fs";
@@ -10,9 +15,35 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { DECIDER_NAMES } from "./decider/index.ts";
+import { PART_NAMES } from "./part/index.ts";
 
 /** Where `.env` is: the repo root, two levels up from `bot/src/`. */
 const DOTENV = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", ".env");
+
+/** The Part a run is when nobody says. Every command that worked before there
+ *  was a second Part keeps working and means the same thing. */
+const DEFAULT_PART = "candidate";
+
+/** The keys that were the Bot's and are now the Candidate's, in the order the
+ *  reader meets them. Each gets its own message, because the generic
+ *  `CANDIDATE_BOT_USERNAME is not set` does not say what happened to the
+ *  `BOT_USERNAME` that is sitting right there in the file. */
+const RENAMED = [
+  "USERNAME",
+  "PASSWORD",
+  "DECIDER",
+  "DECIDER_BASE_URL",
+  "DECIDER_MODEL",
+  "DECIDER_KEY",
+  "DECIDER_TIMEOUT_MS",
+];
+
+type Env = Record<string, string | undefined>;
+
+/** The prefix a Part's own keys carry: `candidate` → `CANDIDATE_BOT_`. */
+export function partPrefix(part: string): string {
+  return `${part.toUpperCase()}_BOT_`;
+}
 
 /** Which Decider to consult, and what it needs to reach a gateway.
  *
@@ -35,8 +66,16 @@ export type DeciderConfig = {
 };
 
 export type Config = {
+  /** A name from the registry in `part/index.ts`: which half of a Bot-vs-Bot
+   *  run this one is. A property of the run and of nothing else. */
+  part: string;
   username: string;
   password: string;
+  /** The User the Baseline Invites, read whichever Part is running. Not a
+   *  `BASELINE_BOT_OPPONENT` of its own: that is a second source of truth for
+   *  the same name, and when the two disagree the symptom is a Baseline
+   *  waiting for ever for a row that will never appear. */
+  candidateUsername: string;
   /** Where a person would reach the app — the Bot uses no other address. */
   appUrl: string;
   /** Show the browser. On by default: watching it play is the point. */
@@ -55,35 +94,58 @@ export type Config = {
 
 /** Read the config, or throw with the name of what is missing. */
 export function readConfig(): Config {
-  // `process.env` wins, so `BOT_HEADFUL=false npm start` works and the make
-  // targets can override one value without editing anyone's `.env`.
-  const env = { ...parseDotenv(), ...process.env };
+  // `process.env` wins, so `BASELINE_BOT_HEADFUL=false npm start` works and the
+  // make targets can override one value without editing anyone's `.env`.
+  return configFrom({ ...parseDotenv(), ...process.env });
+}
+
+/** The same, over an environment handed in. The half `npm test` exercises. */
+export function configFrom(env: Env): Config {
+  const part = env.BOT_PART ?? DEFAULT_PART;
+  if (!PART_NAMES.includes(part)) {
+    throw new Error(`BOT_PART is not one of ${PART_NAMES.join(", ")}: ${part}`);
+  }
+
+  // Before anything is read, so an un-migrated `.env` is told what happened to
+  // it rather than which new key it lacks.
+  refuseRenamed(env);
 
   return {
-    username: required(env, "BOT_USERNAME"),
-    password: required(env, "BOT_PASSWORD"),
-    appUrl: trimSlash(env.BOT_APP_URL ?? "http://localhost:5173"),
-    headful: (env.BOT_HEADFUL ?? "true") !== "false",
-    slowMoMs: numberFrom(env, "BOT_SLOWMO_MS", 150),
-    moveDelayMs: numberFrom(env, "BOT_MOVE_DELAY_MS", 1000),
+    part,
+    username: ownRequired(env, part, "USERNAME"),
+    password: ownRequired(env, part, "PASSWORD"),
+    // Required of every run, not just the Baseline's: the Candidate's own
+    // username is this key, so there is nothing extra to set.
+    candidateUsername: ownRequired(env, DEFAULT_PART, "USERNAME"),
+    appUrl: trimSlash(shared(env, part, "APP_URL") ?? "http://localhost:5173"),
+    headful: (shared(env, part, "HEADFUL") ?? "true") !== "false",
+    slowMoMs: sharedNumber(env, part, "SLOWMO_MS", 150),
+    moveDelayMs: sharedNumber(env, part, "MOVE_DELAY_MS", 1000),
+    // Unprefixed: a per-run flag and not config, and the run is one Part.
     // `1` is what `make bot-resume` sets. Off, `0` and `false` are all off, so
     // a shell that exports the name empty does not turn the assertion on.
     expectGameInProgress: !["", "0", "false"].includes(env.BOT_EXPECT_GAME ?? ""),
-    decider: readDecider(env),
+    decider: readDecider(env, part),
   };
 }
 
-/** The `BOT_DECIDER*` block.
+/** The Part's `DECIDER` block.
+ *
+ * Each Part reads its own — the Baseline may be `random` while the Candidate is
+ * `llm`, or both may be the same model. A single shared key would make every
+ * Bot-vs-Bot Game a mirror match, which answers nothing.
  *
  * `random` by default, so an untouched `.env` is the Bot that was here before
  * any of this. A name that is not in the registry is refused with the names
  * that are — a `BOT_DECIDER=lmm` that quietly fell back to random would be a
  * run that answered a question nobody asked.
  */
-function readDecider(env: Record<string, string | undefined>): DeciderConfig {
-  const kind = env.BOT_DECIDER ?? "random";
+function readDecider(env: Env, part: string): DeciderConfig {
+  const kind = own(env, part, "DECIDER") ?? "random";
   if (!DECIDER_NAMES.includes(kind)) {
-    throw new Error(`BOT_DECIDER is not one of ${DECIDER_NAMES.join(", ")}: ${kind}`);
+    throw new Error(
+      `${partPrefix(part)}DECIDER is not one of ${DECIDER_NAMES.join(", ")}: ${kind}`,
+    );
   }
 
   // The random Decider reaches no gateway, so demanding an address for it would
@@ -93,19 +155,74 @@ function readDecider(env: Record<string, string | undefined>): DeciderConfig {
   return {
     kind,
     baseUrl: trimSlash(
-      needsGateway ? required(env, "BOT_DECIDER_BASE_URL") : env.BOT_DECIDER_BASE_URL ?? "",
+      needsGateway
+        ? ownRequired(env, part, "DECIDER_BASE_URL")
+        : own(env, part, "DECIDER_BASE_URL") ?? "",
     ),
-    model: needsGateway ? required(env, "BOT_DECIDER_MODEL") : env.BOT_DECIDER_MODEL ?? "",
+    model: needsGateway
+      ? ownRequired(env, part, "DECIDER_MODEL")
+      : own(env, part, "DECIDER_MODEL") ?? "",
     // No default and no complaint: a local gateway wants no key, and a remote
     // one saying 401 names itself more clearly than a guess here could.
-    key: env.BOT_DECIDER_KEY ?? "",
-    timeoutMs: numberFrom(env, "BOT_DECIDER_TIMEOUT_MS", 20_000),
+    key: own(env, part, "DECIDER_KEY") ?? "",
+    timeoutMs: numberFrom(env, `${partPrefix(part)}DECIDER_TIMEOUT_MS`, 20_000),
   };
+}
+
+/** Name the rename, for the first old key still sitting beside a missing new
+ *  one. Always `CANDIDATE_`, whichever Part is running: someone starting the
+ *  Baseline against an un-migrated `.env` has not migrated the Candidate's
+ *  keys either, and naming the Part they happen to be starting would send them
+ *  to the wrong half of the file.
+ *
+ * One message is enough — the first missing key is the one that stops the run,
+ * which is already how `required` behaves. */
+function refuseRenamed(env: Env): void {
+  for (const key of RENAMED) {
+    const was = `BOT_${key}`;
+    const now = `${partPrefix(DEFAULT_PART)}${key}`;
+    if (env[was] !== undefined && env[now] === undefined) {
+      throw new Error(`${was} was renamed to ${now} — see .env.example`);
+    }
+  }
+}
+
+/** One key, with empty read as absent: `.env` spells "unset" as `KEY=`, and a
+ *  blank app URL is not an app URL. */
+function value(env: Env, key: string): string | undefined {
+  const raw = env[key];
+  return raw === "" ? undefined : raw;
+}
+
+/** A key that *is* the Part, under the Part's own prefix and nowhere else. A
+ *  `BOT_USERNAME` that still worked would hide the rename from the one person
+ *  most likely to have one. */
+function own(env: Env, part: string, key: string): string | undefined {
+  return value(env, `${partPrefix(part)}${key}`);
+}
+
+function ownRequired(env: Env, part: string, key: string): string {
+  return required(env, `${partPrefix(part)}${key}`);
+}
+
+/** A key that describes the machine: the Part's override if it has one, else
+ *  the shared name. Prefixing all twelve keys is symmetric and makes `.env`
+ *  carry the app URL and the slow-mo twice, free to drift into two Bots
+ *  animating at different speeds. */
+function shared(env: Env, part: string, key: string): string | undefined {
+  return own(env, part, key) ?? value(env, `BOT_${key}`);
+}
+
+/** The same as a number, named in the error by whichever of its two names
+ *  actually held the value. */
+function sharedNumber(env: Env, part: string, key: string, fallback: number): number {
+  const mine = `${partPrefix(part)}${key}`;
+  return numberFrom(env, own(env, part, key) !== undefined ? mine : `BOT_${key}`, fallback);
 }
 
 /** A credential has no default: a Bot with a guessed password is a Bot that
  *  sits on the login screen failing, which is worse than not starting. */
-function required(env: Record<string, string | undefined>, key: string): string {
+function required(env: Env, key: string): string {
   const value = env[key];
   if (value === undefined || value === "") {
     throw new Error(`${key} is not set — copy the BOT_* block out of .env.example into .env`);
@@ -113,11 +230,7 @@ function required(env: Record<string, string | undefined>, key: string): string 
   return value;
 }
 
-function numberFrom(
-  env: Record<string, string | undefined>,
-  key: string,
-  fallback: number,
-): number {
+function numberFrom(env: Env, key: string, fallback: number): number {
   const raw = env[key];
   if (raw === undefined || raw === "") return fallback;
   const value = Number(raw);
@@ -133,9 +246,9 @@ function trimSlash(url: string): string {
 
 /** The repo's `.env`, or nothing if there is none.
  *
- * Hand-parsed rather than `dotenv`: the file is six `KEY=value` lines written
- * for `docker compose`, which does not understand quoting or interpolation
- * either, and the Bot's dependencies are `playwright` and `tsx`.
+ * Hand-parsed rather than `dotenv`: the file is a list of `KEY=value` lines
+ * written for `docker compose`, which does not understand quoting or
+ * interpolation either, and the Bot's dependencies are `playwright` and `tsx`.
  */
 function parseDotenv(): Record<string, string> {
   let text: string;

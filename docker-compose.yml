@@ -30,6 +30,16 @@ services:
       # throwaway: read only by scripts/seed_bot.py, delete with bot/. Passed
       # through empty rather than defaulted, so a missing .env fails loudly
       # instead of seeding a User with a password nobody chose.
+      #
+      # Both Parts, because `make seed-bot` creates both Users in one command
+      # (.scratch/bot-vs-bot/spec.md#two-of-everything-that-was-one). The
+      # pre-rename BOT_USERNAME/BOT_PASSWORD are passed too, and only so that
+      # an un-migrated .env still reaches the rename guard in seed_bot.py and
+      # is told what to rename, rather than being reported as absent.
+      CANDIDATE_BOT_USERNAME: ${CANDIDATE_BOT_USERNAME:-}
+      CANDIDATE_BOT_PASSWORD: ${CANDIDATE_BOT_PASSWORD:-}
+      BASELINE_BOT_USERNAME: ${BASELINE_BOT_USERNAME:-}
+      BASELINE_BOT_PASSWORD: ${BASELINE_BOT_PASSWORD:-}
       BOT_USERNAME: ${BOT_USERNAME:-}
       BOT_PASSWORD: ${BOT_PASSWORD:-}
     ports:

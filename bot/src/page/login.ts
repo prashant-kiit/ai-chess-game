@@ -9,7 +9,7 @@
 
 import type { Page } from "playwright";
 
-import { CAUSED, PATIENCE, firstOf } from "./waits.ts";
+import { CAUSED, PATIENCE, firstOf, happened } from "./waits.ts";
 
 /** Fill the form and submit it, landing on `/lobby`.
  *
@@ -52,4 +52,25 @@ export async function logIn(
  */
 export function waitForLoginScreen(page: Page): Promise<void> {
   return page.waitForURL("**/login", { timeout: PATIENCE });
+}
+
+/** How long to let a navigation that is already under way land.
+ *
+ * A glance and not a wait: the caller asks this only after something else
+ * finished, so `/login` is either here or it is not. The window is for the one
+ * race — the app navigating in the same instant the caller's own wait expired
+ * — which a synchronous read of the URL would miss, leaving the Bot waiting for
+ * a lobby that is not coming.
+ */
+const BOUNCED_BY = 2_000;
+
+/** Whether the app has put the Bot back on the login screen right now.
+ *
+ * The question `waitForLoginScreen` asks, asked of the present rather than of
+ * the next minute. The watching loop needs it because a Part reports only
+ * whether a Game began: authentication is not a Part's to speak about
+ * (`.scratch/bot-vs-bot/spec.md#the-seam`).
+ */
+export async function isOnLoginScreen(page: Page): Promise<boolean> {
+  return happened(page.waitForURL("**/login", { timeout: BOUNCED_BY }));
 }

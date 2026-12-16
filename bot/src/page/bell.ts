@@ -1,7 +1,10 @@
 /** The header's bell, and the Pending Invites behind it.
  *
- * The Bot always Accepts and never Rejects: the Reject button is not named in
- * this file, so no code path can reach it (`spec.md#watching-for-an-invite`).
+ * The Candidate always Accepts and never Rejects: the Reject button is not
+ * named in this file, so no code path can reach it
+ * (`spec.md#watching-for-an-invite`). It is the Candidate's behaviour and no
+ * longer every Bot's — the Baseline never reads the bell at all
+ * (`.scratch/bot-vs-bot/spec.md#the-candidate-does-not-change`).
  */
 
 import type { Page } from "playwright";
@@ -14,8 +17,8 @@ const NO_INVITES = "0 invites";
 
 /** Wait, forever, for the bell to stop saying nobody has Invited us.
  *
- * Unbounded on purpose: nobody may Invite the Bot for hours, and that is not
- * an error (`spec.md#watching-for-an-invite`).
+ * Unbounded on purpose: nobody may Invite the Candidate for hours, and that is
+ * not an error (`spec.md#watching-for-an-invite`).
  */
 export function waitForInvite(page: Page): Promise<void> {
   // The label and not the badge: the badge is hidden at zero, so its absence

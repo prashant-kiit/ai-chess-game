@@ -1,13 +1,27 @@
 # bot
 
 A **Bot** that plays as a second **User** by driving the real UI in a headful
-browser. It logs in, waits for an **Invite**, always **Accepts**, plays legal
-**Moves** on its **Turn**, and goes back to watching when the **Game** is
-**Finished**. How it chooses a **Move** is its **Decider**: random by default,
-or an LLM — see *Deciders* below.
+browser. It logs in, plays legal **Moves** on its **Turn**, and goes back to
+watching when the **Game** is **Finished**. How it chooses a **Move** is its
+**Decider**: random by default, or an LLM — see *Deciders* below.
 
-Throwaway: the whole thing deletes with `rm -rf bot/`. The spec is
-[`.scratch/playwright-bot/spec.md`](../.scratch/playwright-bot/spec.md).
+How a **Game** begins is its **Part**, and there are two. The **Candidate**
+waits for an **Invite** and always **Accepts** — which is what every Bot did
+before there was a second Part. The **Baseline** finds the Candidate in the
+lobby and **Invites** it. Run one of each and two programs play each other with
+no person in the **Game**; run the Candidate alone and Invite it from your own
+browser, exactly as before. `BOT_PART` names the Part and `candidate` is the
+default, so every command that worked before still works and means the same
+thing.
+
+A Part is a property of a *run* and of nothing else. No **User**, **Player** or
+**Game** carries one, and neither the server nor an **Opponent** can tell either
+Bot from a person — which is why a Bot-vs-Bot Game needs no backend change at
+all.
+
+Throwaway: the whole thing deletes with `rm -rf bot/`. The specs are
+[`.scratch/playwright-bot/spec.md`](../.scratch/playwright-bot/spec.md) and
+[`.scratch/bot-vs-bot/spec.md`](../.scratch/bot-vs-bot/spec.md).
 
 ## It only ever uses the UI
 
@@ -32,7 +46,7 @@ npm install
 npx playwright install chromium   # once
 ```
 
-Then, with `docker compose up` running and the Bot's **User** seeded:
+Then, with `docker compose up` running and both Bots' **Users** seeded:
 
 ```sh
 docker compose exec backend python -m scripts.seed_bot   # once, from the repo root
@@ -48,46 +62,120 @@ end of the root `Makefile`:
 
 | Target | Does |
 | --- | --- |
-| `make seed-bot` | creates the Bot's **User**, in the backend container |
+| `make seed-bot` | creates **both** Bots' **Users**, in the backend container |
 | `make bot-login` | runs the Bot in the foreground, on the host |
-| `make bot-logout` | `SIGTERM` to `bot/.run/bot.pid` — it clicks **Log out** and exits |
+| `make bot-logout` | `SIGTERM` to `bot/.run/<part>.pid` — it clicks **Log out** and exits |
 | `make bot-resume` | `bot-login`, asserting a **Game** In Progress was found |
 | `make gateway-up` | starts the **Gateway**, for the LLM **Decider** |
 | `make ollama-check` | says whether Ollama is serving the model the **Gateway** will ask for |
 | `make bot-login-llm` | `bot-login` with the LLM **Decider** instead of random |
 
+`PART=` goes on the six targets that are about *a* Bot — `bot-login`,
+`bot-logout`, `bot-resume`, `bot-login-llm`, `ollama-check` and `vllm-check` —
+and defaults to `candidate`: `make bot-logout PART=baseline` signals the
+Baseline's pidfile, `make ollama-check PART=baseline` greps the Baseline's model
+out of `.env`. `seed-bot` takes none because it seeds both, and `gateway-up`
+takes none because one **Gateway** serves either Part. There is no
+`baseline-login` family — it would be the same copy-paste the **Part** seam
+exists to avoid, one layer down.
+
 `bot-logout` with no pidfile, or a stale one, says so and exits zero: logging
 out something that is not running is not an error.
+
+### Bot vs Bot
+
+Three commands, two terminals:
+
+```sh
+make seed-bot                      # once — creates both Users
+make bot-login                     # terminal 1: the Candidate, waiting
+make bot-login PART=baseline       # terminal 2: the Baseline, which Invites it
+```
+
+Either order. The Baseline waits for the Candidate's row in the lobby **for
+ever**, logging once a minute, so a Candidate that is not up yet is not an
+error and start order is not load-bearing.
+
+They play **one Game**. When it is **Finished** both go back to watching and the
+Baseline does not Invite again: a series — N Games, **Colours** swapped, a score
+— needs an evaluation harness that does not exist, and nothing here records a
+**Result** per matchup. Restart the Baseline for another Game.
+
+There is deliberately **no `make bot-vs-bot`** that starts both. A backgrounded
+Bot that dies quietly is indistinguishable from a slow one, and under
+[ADR-0008](../docs/adr/0008-every-game-is-played-on-a-clock.md) a Bot that stops
+without saying so loses the **Game** on its **Clock**. Backgrounding both also
+throws away the log you started them to watch.
+
+Two headful browsers land wherever the OS puts them, and you move one.
+`BASELINE_BOT_HEADFUL=false` is the answer when you only want to see the
+Candidate.
 
 ## Config
 
 The `BOT_*` block of the repo's `.env`, which `make seed-bot` reads too, so the
 seeded credentials and the login credentials cannot drift. `.env.example` has
 the block and the defaults. A value in the environment overrides the file, so
-`BOT_HEADFUL=false npm start` works without editing anything.
+`BASELINE_BOT_HEADFUL=false npm start` works without editing anything.
 
-`BOT_USERNAME` and `BOT_PASSWORD` have no defaults and the Bot refuses to start
-without them. `BOT_DECIDER_BASE_URL` and `BOT_DECIDER_MODEL` have none either,
-but are only required when `BOT_DECIDER` is not `random` — a missing model with
-the LLM selected refuses to start rather than failing at the first **Move**.
+The block is in two halves. The keys that **are** the Part carry a Part prefix —
+`CANDIDATE_BOT_*` and `BASELINE_BOT_*` — and have no shared fallback:
+
+| Key | |
+| --- | --- |
+| `<PART>_BOT_USERNAME`, `<PART>_BOT_PASSWORD` | no defaults; the Bot refuses to start without them |
+| `<PART>_BOT_DECIDER` | `random` or `llm`, **per Part**: the Baseline may be `random` while the Candidate is `llm` |
+| `<PART>_BOT_DECIDER_BASE_URL`, `_MODEL`, `_KEY`, `_TIMEOUT_MS` | that Part's gateway; required only when its Decider is not `random` |
+
+Four keys stay **unprefixed and shared**, because they describe the machine and
+the person watching it rather than a Part: `BOT_APP_URL`, `BOT_HEADFUL`,
+`BOT_SLOWMO_MS`, `BOT_MOVE_DELAY_MS`. Each takes a per-Part override, read when
+present — `BASELINE_BOT_HEADFUL=false`. Prefixing all twelve is symmetric and
+makes `.env` carry the app URL and the slow-mo twice, free to drift into two
+Bots animating at different speeds.
+
+`CANDIDATE_BOT_USERNAME` is read whichever Part is running: it is the Candidate's
+own login *and* the one **User** the Baseline Invites. There is no
+`BASELINE_BOT_OPPONENT` — a second source of truth for the same name, whose
+symptom when the two disagree is a Baseline waiting for ever for a row that will
+never appear.
+
+`BOT_PART` and `BOT_EXPECT_GAME` are the two unprefixed per-run values, and
+`make bot-login PART=...` sets the first.
+
+**The rename.** `BOT_USERNAME`, `BOT_PASSWORD` and the `BOT_DECIDER*` keys are
+now the Candidate's and are prefixed. An old `.env` does not silently fall back:
+each renamed key gets its own message, naming the rename rather than reporting
+the new key absent.
+
+```
+BOT_USERNAME was renamed to CANDIDATE_BOT_USERNAME — see .env.example
+```
+
+It says `CANDIDATE_` whichever Part you were starting: an un-migrated `.env` has
+not migrated either half, and naming the Part you happen to be starting would
+send you to the wrong one.
+
 `OPENAI_API_KEY` is read by the gateway container and never by the Bot, and is
-optional while `BOT_DECIDER_MODEL` names the local model: only the hosted
-entries in `bot/gateway/config.yaml` need it, and nothing points at those.
-`LITELLM_MASTER_KEY` is the **Gateway**'s own key — it refuses to boot without
-one, since it publishes a port on the host. `BOT_DECIDER_KEY` must hold that
-same value, because it is what the Bot sends.
+optional while every `<PART>_BOT_DECIDER_MODEL` names the local model: only the
+hosted entries in `bot/gateway/config.yaml` need it, and nothing points at
+those. `LITELLM_MASTER_KEY` is the **Gateway**'s own key — it refuses to boot
+without one, since it publishes a port on the host. Each Part's
+`DECIDER_KEY` must hold that same value, because it is what the Bot sends.
 
 `BOT_EXPECT_GAME=1`, which is the only difference `make bot-resume` makes, is a
 per-run flag rather than config, so it is not in `.env.example`. With it set,
 finding no "Back to your game" link logs `expected a game in progress, found
-none` and exits non-zero instead of settling into the lobby.
+none` and exits non-zero instead of settling into the lobby. It asserts about
+whichever **Part** the run is.
 
 ## Deciders
 
-A **Decider** is what the Bot consults to choose its **Move**. `BOT_DECIDER`
-names it, and **exactly one is active for a run**:
+A **Decider** is what the Bot consults to choose its **Move**.
+`<PART>_BOT_DECIDER` names it, and **exactly one is active for a run** — one per
+Part, so a Bot-vs-Bot Game need not be a mirror match:
 
-| `BOT_DECIDER` | Chooses by |
+| `<PART>_BOT_DECIDER` | Chooses by |
 | --- | --- |
 | `random` (default) | picking uniformly among the legal **Moves** |
 | `llm` | asking an LLM through a gateway, once, with every legal **Move** in front of it |
@@ -126,10 +214,16 @@ and exits non-zero rather than retrying an address that is wrong.
 
 ### The model
 
-`BOT_DECIDER_MODEL` defaults to **`llama3.2:3b`, served locally by Ollama** on
-this machine, which is why playing costs no provider key. The hosted models are
-still in `bot/gateway/config.yaml` and still work — point `BOT_DECIDER_MODEL`
-at one and set `OPENAI_API_KEY` — but nothing points at them.
+`<PART>_BOT_DECIDER_MODEL` defaults to **`llama3.2:3b`, served locally by
+Ollama** on this machine, which is why playing costs no provider key. The hosted
+models are still in `bot/gateway/config.yaml` and still work — point a Part's
+`DECIDER_MODEL` at one and set `OPENAI_API_KEY` — but nothing points at them.
+
+Nothing stops both Parts pointing at the same gateway and model, and nothing is
+provided for it either. With both on the EC2 box, both **Clocks** are spending
+against one vLLM process serving two sequences, and ADR-0008 means a **Game**
+can be lost to that queue. That is a real outcome of a real configuration, not a
+bug, and the honest way to see it is the log.
 
 Ollama runs on the **host**, not as a compose service: in a container on macOS
 it gets no Metal and generates on the VM's CPU, which is slow enough to make a
@@ -144,7 +238,7 @@ expected: the **Decider** is the seam, not the chess.
 
 **The first Move of a run is slow**, because Ollama is loading the model off
 disk before it answers. Later Moves are not. This is also why
-`BOT_DECIDER_TIMEOUT_MS` stays at 60s, which is far more than the local model
+`<PART>_BOT_DECIDER_TIMEOUT_MS` stays at 60s, which is far more than the local model
 needs — the timeout is sized for the slowest model the **Gateway** can route
 to, and a timeout that fires throws away a whole generation.
 
@@ -153,9 +247,21 @@ to, and a timeout that fires throws away a whole generation.
 `bot/src/decider/` — a file implementing `Decider` (one method, `move`), plus
 one line in `decider/index.ts`. Nothing else moves. A
 different model or provider is not even that: it is an entry in
-`bot/gateway/config.yaml` and a `BOT_DECIDER_MODEL` pointing at it, because the
+`bot/gateway/config.yaml` and a `<PART>_BOT_DECIDER_MODEL` pointing at it, because the
 Bot only speaks OpenAI-compatible HTTP to one address and knows no provider's
 name. The local model was added that way and changed no TypeScript.
+
+## Adding a Part
+
+`bot/src/part/` — a file implementing `Part` (one method, `begin`), plus one
+line in `part/index.ts`. The seam is deliberately isomorphic to `Decider`'s, and
+for the same reason: only the step that brings a **Game** into being differs.
+Logging in, `waitUntilConnected`, the resume path, `playGame`, the backoff and
+the signal handlers are shared, and none of them learns what a Part is.
+
+`begin` answers `"started"` or `"none"` and nothing more — not who it played,
+and not whether the credential is still good. Authentication is the loop's to
+read, because neither Part has anything to say about it.
 
 ## Stopping it
 
@@ -172,31 +278,41 @@ disconnect, which [ADR-0007](../docs/adr/0007-disconnecting-does-not-forfeit-a-g
 makes a different thing: the **Game** stays In Progress, and starting the Bot
 again walks back into it.
 
-`bot/.run/bot.pid` doubles as a lock. A second start refuses with
-`bot already running (pid N)` while that pid is alive — two Bots on one account
-would only displace each other's socket.
+`bot/.run/<part>.pid` doubles as a lock, one per **Part**. A second start of the
+same Part refuses with `candidate bot already running (pid N)` while that pid is
+alive — two Bots on one account would only displace each other's socket. Two
+Bots on two accounts each hold their own, which is what makes Bot vs Bot
+possible.
+
+`make bot-logout` signals one Part. Stopping the Candidate mid-**Game** leaves
+the Baseline sitting in a Game whose **Clock** is still spending
+([ADR-0008](../docs/adr/0008-every-game-is-played-on-a-clock.md)), so it will
+eventually win on time — stop both if you are done.
 
 ## Layout
 
 | Path | Contents |
 | --- | --- |
 | `src/main.ts` | the lifecycle: lock, browser, signal handlers, retry with backoff |
-| `src/bot.ts` | log in, resume-or-watch, accept, play, repeat |
+| `src/bot.ts` | log in, resume-or-watch, begin, play, repeat |
 | `src/play.ts` | inside a **Game**: **Turns**, **Moves**, the **Result** |
 | `src/decider/` | the **Deciders** and the registry. Knows no selectors. |
+| `src/part/` | the **Parts** and the registry. Knows no selectors. |
 | `gateway/` | the LiteLLM config the `llm` compose profile mounts |
 | `src/page/` | one module per thing the Bot reads or does on the page. **Every selector in the Bot is in here** — nothing above this layer knows a class name. |
 | `src/decider/rules.ts` | the only module that imports `chess.js`. Pure. |
 | `src/reading.ts` | the wording of a **Result**, which is all the reading left outside `decider/` |
 | `src/fatal.ts` | the one failure that is not retried: a wrong premise |
-| `src/config.ts` | the `BOT_*` block |
-| `.run/` | pidfile, screenshots and page dumps. Gitignored. |
+| `src/config.ts` | the `BOT_*` block, and which **Part** the run is |
+| `.run/` | a pidfile per **Part**, and `<part>/` for its screenshots and page dumps. Gitignored. |
 
 There is no build: `npm start` is `tsx src/main.ts`, which strips the types and
 runs. `npm run typecheck` is `tsc --noEmit` and emits nothing. There is no
 `@playwright/test` either — this is a daemon, and a test runner's timeouts are
 the opposite of what it needs. `npm test` runs the pure modules — `decider/rules.ts`,
-`decider/parse.ts` and `reading.ts` — under `node:test`, which is built in. `typescript` and `@types/node` are the only
+`decider/parse.ts`, `reading.ts` and `config.ts` — under `node:test`, which is
+built in. Everything under `src/page/` is selector-bearing and untested by
+design. `typescript` and `@types/node` are the only
 devDependencies, and neither is loaded at run time.
 
 ## Things that look like bugs and are not
@@ -239,4 +355,16 @@ devDependencies, and neither is loaded at run time.
   bell until the Game is over, and there is no queue — by then that Invite may
   have been **Cancelled**. Accepted behaviour, not a thing to work around.
 - **It never Rejects and never Resigns.** Neither button is named anywhere
-  under `src/page/`, so no code path can reach one.
+  under `src/page/`, so no code path can reach one. Nor does any **Part**
+  Cancel.
+- **The Candidate does not check who Invited it.** It Accepts the first
+  **Invite**, from the Baseline or from you. "Nothing server-side knows a Bot
+  from anyone else" would read oddly beside a Bot that refused to play people.
+- **An Invite that is never answered is re-sent, and the old one is not
+  withdrawn.** The Baseline does not click Cancel, so a Candidate that comes
+  back may see more than one **Pending** Invite from it and Accept any of them.
+  The rest are superseded, which is a **Cancelled** the server already does.
+- **The Baseline waits for ever for a Candidate that is not running.** By
+  design: failing fast on an absent **Opponent** would make start order
+  load-bearing and turn a slow Candidate login into a crash. It says so once a
+  minute.

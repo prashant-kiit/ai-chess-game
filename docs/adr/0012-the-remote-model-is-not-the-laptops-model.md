@@ -51,6 +51,11 @@ The committed default stays local. `.env.example` keeps
 with no AWS account, no running box and no tunnel. The remote model is the
 documented target, pointed at deliberately.
 
+> **Renamed since.** `BOT_DECIDER_MODEL` and `BOT_DECIDER_TIMEOUT_MS` are now
+> read per **Part** — `CANDIDATE_BOT_DECIDER_MODEL`, `BASELINE_BOT_DECIDER_MODEL`
+> and so on — per [`.scratch/bot-vs-bot/spec.md`](../../.scratch/bot-vs-bot/spec.md#config).
+> The decision this ADR records is unaffected; only the key names are.
+
 `BOT_DECIDER_TIMEOUT_MS` is **not** changed here. Its 60000 was sized against
 Metal and hosted APIs; bf16 on eight Graviton cores is a third set of numbers
 and nobody has measured them. The number changes once somebody has, which is

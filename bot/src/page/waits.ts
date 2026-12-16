@@ -57,6 +57,22 @@ export async function firstOf<K extends string>(
   }
 }
 
+/** Whether a wait finished, rather than expiring.
+ *
+ * The shape of a *glance*: a short wait whose expiry is an answer and not a
+ * fault. Every caller pairs it with a timeout of its own, because what counts
+ * as short is the caller's to say.
+ */
+export async function happened(wait: Promise<unknown>): Promise<boolean> {
+  try {
+    await wait;
+    return true;
+  } catch (error) {
+    if (isTimeout(error)) return false;
+    throw error;
+  }
+}
+
 /** Whether a failure is just a wait that expired.
  *
  * By name, because Playwright's `TimeoutError` is not exported as a value from

@@ -9,7 +9,7 @@
  * nobody chose (`.scratch/llm-decider/spec.md#exactly-one-decider`).
  */
 
-import type { Config } from "../config.ts";
+import { type Config, partPrefix } from "../config.ts";
 import { llmDecider } from "./llm.ts";
 import { randomDecider } from "./random.ts";
 import type { Decider } from "./types.ts";
@@ -20,7 +20,7 @@ const DECIDERS: Record<string, (config: Config) => Decider> = {
   llm: llmDecider,
 };
 
-/** The names, for the error a wrong `BOT_DECIDER` gets. `config.ts` validates
+/** The names, for the error a wrong `<PART>_BOT_DECIDER` gets. `config.ts` validates
  *  against this so a typo fails at startup rather than at the first Move. */
 export const DECIDER_NAMES = Object.keys(DECIDERS);
 
@@ -29,7 +29,11 @@ export const DECIDER_NAMES = Object.keys(DECIDERS);
 export function deciderFrom(config: Config): Decider {
   const build = DECIDERS[config.decider.kind];
   if (build === undefined) {
-    throw new Error(`BOT_DECIDER is not one of ${DECIDER_NAMES.join(", ")}: ${config.decider.kind}`);
+    // The Part's own key, because each Part reads its own Decider and a plain
+    // `BOT_DECIDER` is no longer a key anybody can set.
+    throw new Error(
+      `${partPrefix(config.part)}DECIDER is not one of ${DECIDER_NAMES.join(", ")}: ${config.decider.kind}`,
+    );
   }
   return build(config);
 }

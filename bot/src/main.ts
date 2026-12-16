@@ -15,9 +15,10 @@ import { logInAndPlay } from "./bot.ts";
 import { readConfig } from "./config.ts";
 import { deciderFrom } from "./decider/index.ts";
 import { Fatal } from "./fatal.ts";
-import { log } from "./log.ts";
+import { log, setPart } from "./log.ts";
 import { logOut } from "./page/header.ts";
 import { sleep } from "./page/waits.ts";
+import { partFrom } from "./part/index.ts";
 import { lock, runPath } from "./run.ts";
 
 /** How long to wait before logging in again, and the ceiling it climbs to. A
@@ -39,16 +40,23 @@ try {
 async function main(): Promise<void> {
   const config = readConfig();
 
-  // Before the browser too: a BOT_DECIDER nobody implements, or an LLM with no
-  // model named, is the operator's mistake and is cheaper to say now than at
-  // the first Move several minutes into a Game.
+  // Before anything else can log, so every line on stdout carries a Part —
+  // including the ones printed before the browser opens.
+  setPart(config.part);
+
+  // Before the browser too: a BOT_PART or a Decider nobody implements, or an
+  // LLM with no model named, is the operator's mistake and is cheaper to say
+  // now than at the first Move several minutes into a Game.
+  const part = partFrom(config);
   const decider = deciderFrom(config);
-  log(`decider ${decider.name}${config.decider.kind === "random" ? "" : ` via ${config.decider.baseUrl}`}`);
+  log(
+    `part ${part.name}, decider ${decider.name}${config.decider.kind === "random" ? "" : ` via ${config.decider.baseUrl}`}`,
+  );
 
   // Before the browser: a second Bot on one account would only displace this
   // one's socket, and refusing to start is cheaper than opening a window to
-  // say so.
-  const release = lock();
+  // say so. Per Part, so the other Part can hold its own.
+  const release = lock(config.part);
 
   let browser: Browser;
   try {
@@ -111,7 +119,7 @@ async function main(): Promise<void> {
 
   for (;;) {
     try {
-      await logInAndPlay(page, { ...config, expectGameInProgress }, decider);
+      await logInAndPlay(page, { ...config, expectGameInProgress }, part, decider);
       expectGameInProgress = false;
       // The logout handler navigates to `/login` itself, which the watching
       // loop sees as the credential going. Returning quietly keeps a logout
@@ -135,7 +143,7 @@ async function main(): Promise<void> {
         return quit(browser, release, error.message);
       }
       log(`unexpected: ${oneLine(error)}`);
-      await preserve(page);
+      await preserve(page, config.part);
     }
 
     if (stopping) return;
@@ -178,13 +186,14 @@ async function shutDown(browser: Browser, page: Page, release: () => void): Prom
   }
 }
 
-/** A screenshot and the page's HTML into `bot/.run/`, so whatever just
- *  happened can be looked at after the Bot has carried on past it. */
-async function preserve(page: Page): Promise<void> {
+/** A screenshot and the page's HTML into `bot/.run/<part>/`, so whatever just
+ *  happened can be looked at after the Bot has carried on past it — and so a
+ *  failure under one Part is attributable to it. */
+async function preserve(page: Page, part: string): Promise<void> {
   try {
-    const image = runPath("unexpected", "png");
+    const image = runPath(part, "unexpected", "png");
     await page.screenshot({ path: image, fullPage: true });
-    await writeFile(runPath("unexpected", "html"), await page.content(), "utf8");
+    await writeFile(runPath(part, "unexpected", "html"), await page.content(), "utf8");
     log(`kept ${image} and its page html`);
   } catch {
     // The page is gone, which is often the reason we are here. Nothing to

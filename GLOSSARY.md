@@ -1,6 +1,6 @@
 # ai-chess-game
 
-Two people, each with an account, play a single game of chess against each other in real time. One invites the other; both see the same board.
+Two **Users**, each with an account, play a single game of chess against each other in real time. One invites the other; both see the same board. Either side may be a person or a **Bot**, and nothing in this model distinguishes them.
 
 ## Naming
 
@@ -36,6 +36,18 @@ _Avoid_: Logged in, signed in, active, available
 **Bot**:
 A program that plays as one **User** by driving the real UI in a browser. A Bot is not a kind of User and holds no privilege a User lacks: it logs in through the login screen, becomes **Online** by the same socket, and becomes a **Player** the same way a person does. Nothing server-side knows a Bot from anyone else.
 _Avoid_: AI, engine, agent, robot, computer player, opponent — a Bot is a program driving a UI, and those words name its **Decider**, never the Bot itself.
+
+**Part**:
+Which part a **Bot** run plays when two **Bots** play each other — **Candidate** or **Baseline**. A Part says which credentials the Bot logs in with, which **Decider** it consults, and whether it sends the **Invite** or waits for one. It is a property of a run and of nothing else: no **User**, **Player** or **Game** carries a Part, and neither a server nor an **Opponent** can observe one.
+_Avoid_: Role — a **Player** is already a **User**'s role within a **Game**; also side, seat, slot, mode, profile
+
+**Candidate**:
+The **Part** under examination: the **Bot** whose **Decider** the run exists to judge. It waits to be **Invited** and always **Accepts**, which is what every **Bot** did before there was a second Part.
+_Avoid_: Challenger, subject, test bot, new bot, A
+
+**Baseline**:
+The **Part** the **Candidate** is measured against: the **Bot** that sends the **Invite** and never **Accepts** one. Being the Baseline says nothing about how it chooses — its **Decider** is configured independently, and may be the same one the Candidate uses.
+_Avoid_: Control, reference, opponent bot, old bot, B
 
 **Decider**:
 What a **Bot** consults to choose its **Move** — the random one, an LLM reached through a **Gateway**, or anything later. Exactly one Decider is active for a run, and it is the only thing that chooses: a Decider never defers to another. A Decider chooses among **Moves** a chess library has shown to be legal, and is still never the authority on legality: the server is, and a **Move** the server refuses is excluded and the choice made again.
