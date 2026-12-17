@@ -24,9 +24,11 @@
  * `bestmove e2e3`. Said out loud rather than papered over, as `llm.ts` says it
  * sends no `temperature` and is not reproducible across Moves either.
  *
- * **It never falls back to random.** This file does not import `../random.ts`,
- * and that absence is the enforcement: a run has one Decider
- * (`.scratch/llm-decider/spec.md#exactly-one-decider`).
+ * **It never defers to another Decider.** A run has one, and this file reaches
+ * for no second opinion when the engine will not answer: an unusable answer is
+ * asked again of this engine, and a dead process is replaced by another of the
+ * same
+ * (`.scratch/remove-random-and-hosted-models/spec.md#exactly-one-decider`).
  */
 
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";

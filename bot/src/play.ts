@@ -55,8 +55,9 @@ const NOTHING_TO_PLAY_PAUSE_MS = 3_000;
  * Only the OpenAI Decider ever does this. It has already retried a few times
  * by the time it gives up on one Move, so the Turn comes back here — which is
  * the only place watching for the Game ending, the socket being displaced and
- * the credential going. Round the loop, pause, ask again: forever, and never
- * a random Move (`.scratch/llm-decider/spec.md#exactly-one-decider`).
+ * the credential going. Round the loop, pause, ask again: forever, and never a
+ * Move from some other Decider
+ * (`.scratch/remove-random-and-hosted-models/spec.md#exactly-one-decider`).
  */
 const DECIDER_PAUSE_MS = 5_000;
 

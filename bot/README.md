@@ -3,7 +3,8 @@
 A **Bot** that plays as a second **User** by driving the real UI in a headful
 browser. It logs in, plays legal **Moves** on its **Turn**, and goes back to
 watching when the **Game** is **Finished**. How it chooses a **Move** is its
-**Decider**: random by default, or an LLM, or Stockfish — see *Deciders* below.
+**Decider**, and there are two: an **Engine** — Stockfish — by default, or an
+LLM — see *Deciders* below.
 
 How a **Game** begins is its **Part**, and there are two. The **Candidate**
 waits for an **Invite** and always **Accepts** — which is what every Bot did
@@ -68,8 +69,8 @@ end of the root `Makefile`:
 | `make bot-resume` | `bot-login`, asserting a **Game** In Progress was found |
 | `make gateway-up` | starts the **Gateway**, for the LLM **Decider** |
 | `make ollama-check` | says whether Ollama is serving the model the **Gateway** will ask for |
-| `make bot-login-llm` | `bot-login` with the LLM **Decider** instead of random |
-| `make bot-login-stockfish` | `bot-login` with the Stockfish **Decider** instead of random |
+| `make bot-login-llm` | `bot-login` with the LLM **Decider** instead of what `.env` says |
+| `make bot-login-stockfish` | `bot-login` with the Stockfish **Decider** instead of what `.env` says |
 
 `PART=` goes on the seven targets that are about *a* Bot — `bot-login`,
 `bot-logout`, `bot-resume`, `bot-login-llm`, `bot-login-stockfish`,
@@ -126,7 +127,7 @@ The block is in two halves. The keys that **are** the Part carry a Part prefix �
 | Key | |
 | --- | --- |
 | `<PART>_BOT_USERNAME`, `<PART>_BOT_PASSWORD` | no defaults; the Bot refuses to start without them |
-| `<PART>_BOT_DECIDER` | `random`, `llm` or `stockfish`, **per Part**: the Baseline may be `stockfish` while the Candidate is `llm`. Any Part may consult any Decider |
+| `<PART>_BOT_DECIDER` | `llm` or `stockfish`, default `stockfish`, **per Part**: the Baseline may be `stockfish` while the Candidate is `llm`. Any Part may consult any Decider |
 | `<PART>_BOT_DECIDER_BASE_URL`, `_MODEL`, `_KEY` | that Part's gateway; required when its Decider is `llm`, unread otherwise |
 | `<PART>_BOT_DECIDER_SKILL` | Stockfish's `Skill Level`, `0`-`20`, default `0`; refused outside that range |
 | `<PART>_BOT_DECIDER_TIMEOUT_MS` | how long that Part's Decider gets to answer: `20000` for `llm`, `10000` for `stockfish` |
@@ -160,10 +161,7 @@ It says `CANDIDATE_` whichever Part you were starting: an un-migrated `.env` has
 not migrated either half, and naming the Part you happen to be starting would
 send you to the wrong one.
 
-`OPENAI_API_KEY` is read by the gateway container and never by the Bot, and is
-optional while every `<PART>_BOT_DECIDER_MODEL` names the local model: only the
-hosted entries in `bot/gateway/config.yaml` need it, and nothing points at
-those. `LITELLM_MASTER_KEY` is the **Gateway**'s own key — it refuses to boot
+`LITELLM_MASTER_KEY` is the **Gateway**'s own key — it refuses to boot
 without one, since it publishes a port on the host. Each Part's
 `DECIDER_KEY` must hold that same value, because it is what the Bot sends.
 
@@ -181,14 +179,17 @@ Part, so a Bot-vs-Bot Game need not be a mirror match:
 
 | `<PART>_BOT_DECIDER` | Chooses by |
 | --- | --- |
-| `random` (default) | picking uniformly among the legal **Moves** |
+| `stockfish` (default) | an **Engine**: Stockfish, searching the **Position** itself |
 | `llm` | asking an LLM through a gateway, once, with every legal **Move** in front of it |
-| `stockfish` | an **Engine**: Stockfish, searching the **Position** itself |
 
-There is **no fallback**. With `llm` selected, a gateway that is down means
-the Bot waits and keeps asking — it never answers with a random **Move**. A
-Decider that fell back would make every run a mixture nobody chose, and the
-question the LLM is here to answer would be answered by that mixture.
+There is **no fallback**, and no **Decider** defers to another. With `llm`
+selected, a gateway that is down means the Bot waits and keeps asking that same
+gateway, for ever. A Decider that fell back would make every run a mixture
+nobody chose, and the question the run exists to answer would be answered by
+that mixture instead. A stalled **Turn** is the honest outcome, and it is the
+same shape as the offline **Opponent** that
+[ADR-0007](../docs/adr/0007-disconnecting-does-not-forfeit-a-game.md) already
+makes a **Game** wait for.
 
 No **Decider** adjudicates legality. It answers with one of the **Moves** it
 was given, and those came from `chess.js` running over the **Position**
@@ -231,9 +232,10 @@ the board. A missing engine says so and names `cd bot && npm install`: `bot-deps
 skips `npm install` on a tree that already has `node_modules`, so that is the
 likeliest first thing you see.
 
-`BASELINE_BOT_DECIDER=stockfish` is the default in `.env.example`, so a fresh
-clone gets a Bot-vs-Bot **Game** with no gateway and no model at all, and the
-**Candidate** is what you then point at one.
+`stockfish` is the default for **both Parts**, so a fresh clone gets a
+Bot-vs-Bot **Game** with no gateway and no model at all: Stockfish 0 against
+Stockfish 0, a mirror match that proves the harness rather than the chess. The
+**Candidate** is what you then point at a gateway.
 
 Two things that read as bugs in a **Game** log and are not:
 
@@ -253,9 +255,7 @@ beats a 3B model convincingly, and a **Baseline** that wins every Game in fiftee
 ### The model
 
 `<PART>_BOT_DECIDER_MODEL` defaults to **`llama3.2:3b`, served locally by
-Ollama** on this machine, which is why playing costs no provider key. The hosted
-models are still in `bot/gateway/config.yaml` and still work — point a Part's
-`DECIDER_MODEL` at one and set `OPENAI_API_KEY` — but nothing points at them.
+Ollama** on this machine, which is why playing costs no provider key.
 
 Nothing stops both Parts pointing at the same gateway and model, and nothing is
 provided for it either. With both on the EC2 box, both **Clocks** are spending
@@ -275,10 +275,14 @@ reasoning buys nothing here and costs seconds a call. It plays weakly. That is
 expected: the **Decider** is the seam, not the chess.
 
 **The first Move of a run is slow**, because Ollama is loading the model off
-disk before it answers. Later Moves are not. This is also why
-`<PART>_BOT_DECIDER_TIMEOUT_MS` stays at 60s, which is far more than the local model
-needs — the timeout is sized for the slowest model the **Gateway** can route
-to, and a timeout that fires throws away a whole generation.
+disk before it answers. Later Moves are not. That cold load is one of the two
+things `.env.example` raises `CANDIDATE_BOT_DECIDER_TIMEOUT_MS` to 60s for —
+well above the `20000` an `llm` run defaults to; the other is a queued vLLM
+sequence on the EC2 box, whose CPU is the dev machine's rather than the
+workload's
+([ADR-0010](../docs/adr/0010-the-model-host-matches-the-dev-machine-not-the-workload.md)).
+A timeout that fires throws away a whole generation, so it is generous rather
+than tight.
 
 ### Adding one
 

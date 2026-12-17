@@ -1,8 +1,10 @@
 /** What a Decider is, and what it is given to choose from.
  *
  * A Decider is the one thing that chooses a Bot's Move. Exactly one is active
- * for a run (`.scratch/llm-decider/spec.md#exactly-one-decider`): there is no
- * fallback from one to another, so nothing in here may reach for a second.
+ * for a run
+ * (`.scratch/remove-random-and-hosted-models/spec.md#exactly-one-decider`):
+ * there is no fallback from one to another, so nothing in here may reach for a
+ * second.
  *
  * One method, asked once per Turn. It is handed every legal Move and answers
  * with one of them, so choosing the piece and choosing where it goes are the

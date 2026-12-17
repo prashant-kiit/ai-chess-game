@@ -10,9 +10,9 @@
  * `bot/gateway/config.yaml` and nothing here changes. That is the whole reason
  * there is a gateway.
  *
- * **It never falls back to random.** This file does not import `../random.ts`,
- * and that is the enforcement: a run has one Decider
- * (`.scratch/llm-decider/spec.md#exactly-one-decider`).
+ * **It never defers to another Decider.** A gateway that is down means the Bot
+ * waits and keeps asking this one: a run has one Decider
+ * (`.scratch/remove-random-and-hosted-models/spec.md#exactly-one-decider`).
  */
 
 import type { DeciderConfig } from "../config.ts";

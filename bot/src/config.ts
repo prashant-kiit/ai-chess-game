@@ -49,18 +49,16 @@ export function partPrefix(part: string): string {
  *
  * A union on `kind` and not one flat record. It was flat while the only Decider
  * with any config was the LLM one, and `readDecider` carried a `needsGateway`
- * branch to say which of the four gateway fields `random` was allowed to skip.
- * A third Decider needing none of the four and one of its own would have made
- * that record a lie about every run: an **Engine** has no base URL, and a
- * `random` run has no timeout.
+ * branch to say which of the four gateway fields a Decider was allowed to skip.
+ * A second Decider needing none of the four and one of its own made that record
+ * a lie about every run: an **Engine** has no base URL, and no Decider but the
+ * LLM one has a gateway to time out against.
  *
  * Each arm is required in full. A Bot asked for an LLM with no model named, or
  * for an Engine at an impossible skill, fails at startup rather than at the
  * first Move several minutes later.
  */
 export type DeciderConfig =
-  /** Nothing to configure: it looks at the list of Moves and at nothing else. */
-  | { kind: "random" }
   | {
       kind: "llm";
       /** An OpenAI-compatible base, ending in `/v1`. The Bot knows no provider. */
@@ -151,26 +149,26 @@ export function configFrom(env: Env): Config {
 
 /** The Part's `DECIDER` block.
  *
- * Each Part reads its own — the Baseline may be `random` while the Candidate is
- * `llm`, or both may be the same model. A single shared key would make every
+ * Each Part reads its own — the Baseline may be `stockfish` while the Candidate
+ * is `llm`, or both may be the same model. A single shared key would make every
  * Bot-vs-Bot Game a mirror match, which answers nothing.
  *
- * `random` by default, so an untouched `.env` is the Bot that was here before
- * any of this. A name that is not in the registry is refused with the names
- * that are — a `BOT_DECIDER=lmm` that quietly fell back to random would be a
- * run that answered a question nobody asked.
+ * `stockfish` by default, because it needs no gateway and no model pull: a
+ * fresh clone plays with nothing installed. A name that is not in the registry
+ * is refused with the names that are — a `BOT_DECIDER=lmm` that quietly fell
+ * back to the default would be a run that answered a question nobody asked.
  */
 function readDecider(env: Env, part: string): DeciderConfig {
-  const kind = own(env, part, "DECIDER") ?? "random";
+  const kind = own(env, part, "DECIDER") ?? "stockfish";
   if (!isDeciderKind(kind)) {
     throw new Error(
       `${partPrefix(part)}DECIDER is not one of ${DECIDER_NAMES.join(", ")}: ${kind}`,
     );
   }
 
-  // Each arm reads its own keys and no others. The random Decider reads none,
-  // so demanding a gateway address for it would make every existing `.env`
-  // invalid for nothing.
+  // Each arm reads its own keys and no others. An Engine reaches no gateway, so
+  // demanding a gateway address for it would make every existing `.env` invalid
+  // for nothing.
   if (kind === "llm") {
     return {
       kind,
@@ -183,17 +181,13 @@ function readDecider(env: Env, part: string): DeciderConfig {
     };
   }
 
-  if (kind === "stockfish") {
-    return {
-      kind,
-      skill: readSkill(env, part),
-      // Shorter than the LLM's twenty: a fixed-depth search that has not
-      // answered in ten seconds is an engine in trouble, not one thinking.
-      timeoutMs: numberFrom(env, `${partPrefix(part)}DECIDER_TIMEOUT_MS`, 10_000),
-    };
-  }
-
-  return { kind: "random" };
+  return {
+    kind,
+    skill: readSkill(env, part),
+    // Shorter than the LLM's twenty: a fixed-depth search that has not
+    // answered in ten seconds is an engine in trouble, not one thinking.
+    timeoutMs: numberFrom(env, `${partPrefix(part)}DECIDER_TIMEOUT_MS`, 10_000),
+  };
 }
 
 /** `Skill Level`, refused rather than clamped.

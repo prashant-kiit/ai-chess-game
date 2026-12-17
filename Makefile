@@ -159,14 +159,14 @@ gateway-down:
 # Deliberately does not start the gateway. A Bot that silently booted a
 # container would be harder to reason about than one that says the gateway is
 # not there and exits — which is what it does.
-bot-login-llm: bot-deps ## Run the Bot with the LLM Decider instead of random
+bot-login-llm: bot-deps ## Run the Bot with the LLM Decider instead of what .env says
 	cd $(BOT_DIR) && BOT_PART=$(PART) $(PART_UPPER)_BOT_DECIDER=llm npm start
 
 # No gateway-up beside it and no stockfish-check: an Engine reaches no gateway,
 # which is most of the point of having one, and the engine is an npm dependency
 # rather than a host service somebody has to start. A missing one says so and
 # names `cd bot && npm install`.
-bot-login-stockfish: bot-deps ## Run the Bot with the Stockfish Decider instead of random
+bot-login-stockfish: bot-deps ## Run the Bot with the Stockfish Decider instead of what .env says
 	cd $(BOT_DIR) && BOT_PART=$(PART) $(PART_UPPER)_BOT_DECIDER=stockfish npm start
 
 # --- infra: the ephemeral base box (infra/) ---

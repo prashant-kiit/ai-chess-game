@@ -50,7 +50,7 @@ The **Part** the **Candidate** is measured against: the **Bot** that sends the *
 _Avoid_: Control, reference, opponent bot, old bot, B
 
 **Decider**:
-What a **Bot** consults to choose its **Move** — the random one, an LLM reached through a **Gateway**, an **Engine**, or anything later. Exactly one Decider is active for a run, and it is the only thing that chooses: a Decider never defers to another. A Decider chooses among **Moves** a chess library has shown to be legal, and is still never the authority on legality: the server is, and a **Move** the server refuses is excluded and the choice made again.
+What a **Bot** consults to choose its **Move** — an LLM reached through a **Gateway**, an **Engine**, or anything later. Exactly one Decider is active for a run, and it is the only thing that chooses: a Decider never defers to another. A Decider chooses among **Moves** a chess library has shown to be legal, and is still never the authority on legality: the server is, and a **Move** the server refuses is excluded and the choice made again.
 _Avoid_: inference layer, strategy, policy, brain, move selector
 
 **Engine**:

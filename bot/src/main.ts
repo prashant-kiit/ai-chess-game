@@ -50,9 +50,9 @@ async function main(): Promise<void> {
   const part = partFrom(config);
   const decider = deciderFrom(config);
   // Whatever else is worth saying about a Decider is in its own `name`: this
-  // line used to append the gateway for anything that was not `random`, which
-  // was a two-Decider assumption and became a wrong one with the Engine, which
-  // has no gateway at all.
+  // line used to append the gateway for every Decider but the one that reached
+  // none, which assumed a Decider either looked at nothing or had a gateway, and
+  // became wrong with the Engine, which reasons and has no gateway at all.
   log(`part ${part.name}, decider ${decider.name}`);
 
   // Before the browser: a second Bot on one account would only displace this

@@ -76,11 +76,9 @@ services:
     profiles: ["llm"]
     command: ["--config", "/app/config.yaml", "--port", "4000"]
     environment:
-      # Passed through empty rather than defaulted, the way BOT_PASSWORD is, so
-      # a missing key fails here with a 401 the Bot reports — not silently.
-      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
-      # LiteLLM refuses to boot without one: an unauthenticated proxy holding a
-      # provider key, published on a host port, is an open relay to that key.
+      # LiteLLM refuses to boot without one: an unauthenticated proxy published
+      # on a host port is an open relay to whatever it can reach, and to any
+      # provider key a future entry in bot/gateway/config.yaml gives it.
       # BOT_DECIDER_KEY must hold the same value — that is what the Bot sends.
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-}
     ports:

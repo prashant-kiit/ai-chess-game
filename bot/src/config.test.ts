@@ -48,11 +48,11 @@ test("each Part reads its own Decider", () => {
     CANDIDATE_BOT_DECIDER: "llm",
     CANDIDATE_BOT_DECIDER_BASE_URL: "http://localhost:4000/v1",
     CANDIDATE_BOT_DECIDER_MODEL: "a-model",
-    BASELINE_BOT_DECIDER: "random",
+    BASELINE_BOT_DECIDER: "stockfish",
   };
 
   assert.equal(configFrom(env).decider.kind, "llm");
-  assert.equal(configFrom({ ...env, BOT_PART: "baseline" }).decider.kind, "random");
+  assert.equal(configFrom({ ...env, BOT_PART: "baseline" }).decider.kind, "stockfish");
 });
 
 test("a machine key falls back to the shared name", () => {
@@ -116,7 +116,7 @@ test("a BOT_PART nobody implements is refused with the ones that are", () => {
 test("a Decider nobody implements is refused with the ones that are", () => {
   assert.throws(
     () => configFrom({ ...MIGRATED, CANDIDATE_BOT_DECIDER: "lmm" }),
-    /CANDIDATE_BOT_DECIDER is not one of random, llm, stockfish: lmm/,
+    /CANDIDATE_BOT_DECIDER is not one of llm, stockfish: lmm/,
   );
 });
 
@@ -155,14 +155,24 @@ test("the Engine takes a skill, and refuses one outside the range", () => {
   );
 });
 
-test("the random Decider reads neither of the Engine's keys", () => {
-  // It reaches no gateway and runs no engine, so an `.env` carrying somebody
-  // else's keys is not a reason to refuse a random run.
+test("an untouched .env gets the Engine, which needs no gateway and no model", () => {
+  // An untouched `.env` plays: Stockfish is an npm dependency, so a fresh clone
+  // needs neither `make gateway-up` nor a model pull.
+  const config = configFrom({ ...MIGRATED });
+
+  assert.deepEqual(config.decider, { kind: "stockfish", skill: 0, timeoutMs: 10_000 });
+});
+
+test("the LLM Decider reads none of the Engine's keys", () => {
+  // Each arm reads its own keys and no others, so a skill left behind from when
+  // this Part was on the Engine is not a reason to refuse an `llm` run.
   const config = configFrom({
     ...MIGRATED,
+    CANDIDATE_BOT_DECIDER: "llm",
+    CANDIDATE_BOT_DECIDER_BASE_URL: "http://localhost:4000/v1",
+    CANDIDATE_BOT_DECIDER_MODEL: "a-model",
     CANDIDATE_BOT_DECIDER_SKILL: "99",
-    CANDIDATE_BOT_DECIDER_TIMEOUT_MS: "nonsense",
   });
 
-  assert.deepEqual(config.decider, { kind: "random" });
+  assert.equal(config.decider.kind, "llm");
 });
