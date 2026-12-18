@@ -10,7 +10,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { choiceFrom } from "./choice.ts";
-import { question } from "./llm.ts";
+import { Unusable } from "./failures.ts";
+import { CORRECTIONS, answer, question } from "./llm.ts";
 
 /** Anything shaped like a UCI Move — `e2e4`, `e7e8q`. */
 const UCI = /\b[a-h][1-8][a-h][1-8][qrbn]?\b/g;
@@ -39,4 +40,82 @@ test("names every offered move", () => {
 
   const asked = question(choice);
   for (const move of choice.moves) assert.match(asked, new RegExp(`\\b${move}\\b`));
+});
+
+/** The correction loop, with the gateway stood in for.
+ *
+ * The seam is `answer`: it holds the whole of what happens to an unusable
+ * reply, and it runs the real `moveFrom`, so a test here fails for the same
+ * reason a Game would. The POST around it is still untested, and still a POST.
+ */
+
+const OFFERED = ["d5f4", "d5b6", "d5e7", "g1h1"];
+
+/** Replies in order, and a count of how many times it was asked. */
+function gateway(replies: readonly string[]): {
+  ask: (messages: { role: string; content: string }[]) => Promise<string>;
+  asked: { messages: { role: string; content: string }[][] };
+} {
+  const asked: { messages: { role: string; content: string }[][] } = { messages: [] };
+  let at = 0;
+  return {
+    ask: (messages) => {
+      asked.messages.push([...messages]);
+      const reply = replies[at] ?? replies[replies.length - 1] ?? "";
+      at += 1;
+      return Promise.resolve(reply);
+    },
+    asked,
+  };
+}
+
+test("a reply that names an offered Move is not asked about twice", async () => {
+  const { ask, asked } = gateway([JSON.stringify({ move: "d5f4" })]);
+  assert.equal(await answer(OFFERED, "the question", ask), "d5f4");
+  assert.equal(asked.messages.length, 1);
+});
+
+test("an unusable reply is asked again, and the next answer stands", async () => {
+  const { ask, asked } = gateway([
+    JSON.stringify({ move: "d5" }),
+    JSON.stringify({ move: "d5b6" }),
+  ]);
+  assert.equal(await answer(OFFERED, "the question", ask), "d5b6");
+  assert.equal(asked.messages.length, 2);
+});
+
+/** The captured failure: `llama3.2-3b` answered `d5` — the square its own
+ *  knight stood on — to position 84 of the `main` Suite, and answered it again
+ *  on a fresh ask, four times out of four. A plain repeat of the question
+ *  recovers nothing; the correction has to say what was wrong with the reply.
+ */
+test("the correction names the Move that was not offered, and the list again", async () => {
+  const { ask, asked } = gateway([
+    JSON.stringify({ move: "d5" }),
+    JSON.stringify({ move: "d5" }),
+    JSON.stringify({ move: "d5f4" }),
+  ]);
+  assert.equal(await answer(OFFERED, "the question", ask), "d5f4");
+
+  const second = asked.messages[1] ?? [];
+  const correction = second[second.length - 1]?.content ?? "";
+
+  // The rejected reply, quoted back. Backslashes dropped first: the reply is
+  // embedded as a JSON string, so `d5` arrives as `\"d5\"` and a test that
+  // insisted on bare quotes would be testing the escaping.
+  assert.ok(
+    correction.replaceAll("\\", "").includes('"d5"'),
+    "the correction does not say what it answered",
+  );
+  for (const move of OFFERED) assert.match(correction, new RegExp(`\\b${move}\\b`));
+
+  // The reply it is being corrected about is in the conversation, so the model
+  // is not simply asked the same question again.
+  assert.ok(second.some((message) => message.role === "assistant"));
+});
+
+test("a Decider that will not name an offered Move is Unusable, not asked for ever", async () => {
+  const { ask, asked } = gateway([JSON.stringify({ move: "d5" })]);
+  await assert.rejects(() => answer(OFFERED, "the question", ask), Unusable);
+  assert.equal(asked.messages.length, 1 + CORRECTIONS);
 });

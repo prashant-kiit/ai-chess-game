@@ -39,6 +39,22 @@ const ATTEMPTS = 3;
 const FIRST_BACKOFF_MS = 1_000;
 const MAX_BACKOFF_MS = 8_000;
 
+/** Re-asks after an **unusable** reply, which is a different budget from
+ *  `ATTEMPTS` and deliberately so.
+ *
+ * `ATTEMPTS` is for a gateway that did not answer; this is for a gateway that
+ * answered with something that was not an offered **Move**. Measured rather
+ * than guessed: of the 14 Positions `llama3.2-3b` lost this way over the `main`
+ * Suite, 11 answered a Move on a fresh ask and 3 did not — those three named
+ * the *square its own knight stood on* (`d5`, `a4`, `d5`) and named it again
+ * every time the same question was put. Two corrections recovered all 14.
+ *
+ * It is not more, because a model that has now been told twice is not learning
+ * on the third: the Turn is better handed back to `playGame`, which re-reads
+ * the board and comes round again.
+ */
+export const CORRECTIONS = 2;
+
 /** The one thing still missing from a whole Position.
  *
  * Said out loud rather than omitted. `data-fen` carries castling rights, the en
@@ -74,6 +90,9 @@ const PACE =
 
 type LlmConfig = Extract<DeciderConfig, { kind: "llm" }>;
 
+/** One turn of the conversation, as the gateway's API writes it. */
+type Message = { role: string; content: string };
+
 export function llmDecider(config: LlmConfig): Decider {
   const endpoint = `${config.baseUrl}/chat/completions`;
 
@@ -83,10 +102,77 @@ export function llmDecider(config: LlmConfig): Decider {
     name: `llm (${config.model}) via ${config.baseUrl}`,
 
     async move(choice) {
-      const reply = await ask(config, endpoint, question(choice));
-      return moveFrom(reply, choice.moves);
+      return await answer(choice.moves, question(choice), (messages) =>
+        ask(config, endpoint, messages),
+      );
     },
   };
+}
+
+/** The **Move** a Decider settles on, after being corrected if it needs it.
+ *
+ * The whole of what happens to an unusable reply, and the seam `llm.test.ts`
+ * tests: `ask` is handed in, so the loop is exercised without a gateway and
+ * `moveFrom` is the real one. A test here fails for the reason a Game would.
+ *
+ * **The model corrects itself.** Nothing in here maps a reply onto a Move
+ * nobody named — `parse.ts` and `offered.ts` still refuse to guess, and they
+ * should: a near-miss repaired on the model's behalf puts a Move on the board
+ * that nothing chose. What this does instead is tell the model *what was wrong
+ * with the reply* and ask again, which is the one thing a plain repeat of the
+ * question cannot do. A repeat recovers the Positions that were variance and
+ * none of the Positions that were not.
+ *
+ * The rejected reply goes into the conversation as the model's own turn,
+ * because a correction with nothing to correct reads as a fresh question and
+ * gets the same answer back.
+ */
+export async function answer(
+  offered: readonly string[],
+  asked: string,
+  ask: (messages: Message[]) => Promise<string>,
+): Promise<string> {
+  const messages: Message[] = [{ role: "user", content: asked }];
+
+  for (let correction = 0; ; correction += 1) {
+    const reply = await ask(messages);
+    try {
+      return moveFrom(reply, offered);
+    } catch (error) {
+      // Only an unusable reply is worth correcting. Anything else is the
+      // gateway or a premise, and saying "that is not a legal move" to a 500
+      // would be nonsense.
+      if (!(error instanceof Unusable) || correction >= CORRECTIONS) throw error;
+
+      log(`decider ${error.message}, correcting`);
+      messages.push({ role: "assistant", content: reply });
+      messages.push({ role: "user", content: corrected(offered, reply) });
+    }
+  }
+}
+
+/** What to say about a reply that named no offered **Move**.
+ *
+ * It quotes the reply back. The rejected turn is in the conversation already,
+ * but a correction that does not say *which* answer was wrong is a correction
+ * the model has to go and find the subject of — and the three Positions this
+ * exists for are ones where it answered the same thing twice.
+ *
+ * Quoted raw rather than re-parsed: the reply is whatever the model said, and
+ * `parse.ts` is the only thing that reads one. Truncated, because a model that
+ * answered with an essay should not have the essay read back to it.
+ *
+ * The list again, because the reply is evidence the model did not read it the
+ * first time. No example **Move**: a small model shown one copies it, which is
+ * the whole reason `question` has none either.
+ */
+function corrected(offered: readonly string[], reply: string): string {
+  return [
+    `You answered ${JSON.stringify(reply.trim().slice(0, 120))}, which is not one of your`,
+    "legal moves. Do not name a square, a piece, or a move in any other notation.",
+    `Copy one of these exactly, and nothing else: ${offered.join(", ")}.`,
+    'Answer as JSON: {"move": "<one of the moves above>"}.',
+  ].join(" ");
 }
 
 /** The whole question, in the terms `GLOSSARY.md` uses.
@@ -128,12 +214,12 @@ export function question(choice: Choice): string {
  * Every attempt is logged, because a Bot that has gone quiet in front of a
  * watching operator is indistinguishable from a Bot that has hung.
  */
-async function ask(config: LlmConfig, endpoint: string, question: string): Promise<string> {
+async function ask(config: LlmConfig, endpoint: string, messages: Message[]): Promise<string> {
   let backoff = FIRST_BACKOFF_MS;
 
   for (let attempt = 1; ; attempt += 1) {
     try {
-      return await askOnce(config, endpoint, question);
+      return await askOnce(config, endpoint, messages);
     } catch (error) {
       // Not a retry: the key, the model name or the gateway's address is
       // wrong, and asking again can only re-establish that.
@@ -150,7 +236,11 @@ async function ask(config: LlmConfig, endpoint: string, question: string): Promi
 }
 
 /** One POST, and the message text out of it. */
-async function askOnce(config: LlmConfig, endpoint: string, question: string): Promise<string> {
+async function askOnce(
+  config: LlmConfig,
+  endpoint: string,
+  messages: Message[],
+): Promise<string> {
   const { model, key, timeoutMs } = config;
 
   let response: Response;
@@ -172,7 +262,7 @@ async function askOnce(config: LlmConfig, endpoint: string, question: string): P
         // provider knowledge the gateway exists to hold. So the model's own
         // default stands, and a Decider is not reproducible across Moves.
         response_format: { type: "json_object" },
-        messages: [{ role: "user", content: question }],
+        messages,
       }),
       signal: AbortSignal.timeout(timeoutMs),
     });
