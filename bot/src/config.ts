@@ -117,6 +117,29 @@ export function readConfig(): Config {
   return configFrom({ ...parseDotenv(), ...process.env });
 }
 
+/** Just the Part's `DECIDER` block, for something that logs nobody in.
+ *
+ * The **Assessment** harness reads precisely the Decider that
+ * `make bot-login PART=...` would play with, out of the same keys, so it cannot
+ * assess a model you are not playing. A second `EVAL_*` block would be a second
+ * source of truth whose symptom is exactly that
+ * (`.scratch/eval-harness/spec.md#running-it`).
+ *
+ * It does **not** go through `configFrom`: an Assessment logs nobody in, so
+ * `<PART>_BOT_USERNAME` and `_PASSWORD` are read by neither it nor anything it
+ * calls, and demanding them would make `make assess` fail on a `.env` that has
+ * everything an Assessment needs. Here `PART=` names a config block and nothing
+ * more — an Assessment has no **Part** in the glossary's sense.
+ */
+export function readDeciderFor(part: string): DeciderConfig {
+  if (!PART_NAMES.includes(part)) {
+    throw new Error(`PART is not one of ${PART_NAMES.join(", ")}: ${part}`);
+  }
+  const env = { ...parseDotenv(), ...process.env };
+  refuseRenamed(env);
+  return readDecider(env, part);
+}
+
 /** The same, over an environment handed in. The half `npm test` exercises. */
 export function configFrom(env: Env): Config {
   const part = env.BOT_PART ?? DEFAULT_PART;

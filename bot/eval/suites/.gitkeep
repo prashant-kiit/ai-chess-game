@@ -1,0 +1,2 @@
+Suites are tracked, so this directory has to exist on a fresh clone even while
+it is empty — `bot/eval/README.md` says why there is no Suite in it yet.

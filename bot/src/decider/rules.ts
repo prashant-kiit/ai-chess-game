@@ -56,6 +56,30 @@ export function opponentMoves(fen: string): string[] | null {
   }
 }
 
+/** The Position one **Move** later, in FEN.
+ *
+ * Here and not in `eval/` because this is the only module that imports
+ * `chess.js`, and pushing a Move is the same library doing the same job as
+ * generating them. Nothing in a **Game** uses it: the server is what advances a
+ * Position there, and the Bot reads the result off the page. A **Judge** has no
+ * server, so it plays the **Move** itself to value it
+ * (`.scratch/eval-harness/spec.md#two-plain-searches-no-multipv`).
+ *
+ * Throws on a Move this library will not play, which is a caller that did not
+ * take the Move from `legalMoves`.
+ */
+export function afterMove(fen: string, uci: string): string {
+  const chess = new Chess(fen);
+  // `{ strict: false }` would let `chess.js` guess at near-misses; the Move came
+  // from `legalMoves` above, so a miss here is a bug and not a typo.
+  chess.move({
+    from: uci.slice(0, 2),
+    to: uci.slice(2, 4),
+    ...(uci.length > 4 ? { promotion: uci.slice(4) } : {}),
+  });
+  return chess.fen();
+}
+
 /** Whether the side to move is in check.
  *
  * Read from the Position rather than `.game-check`, which the app renders for

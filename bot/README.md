@@ -101,8 +101,12 @@ error and start order is not load-bearing.
 
 They play **one Game**. When it is **Finished** both go back to watching and the
 Baseline does not Invite again: a series — N Games, **Colours** swapped, a score
-— needs an evaluation harness that does not exist, and nothing here records a
-**Result** per matchup. Restart the Baseline for another Game.
+— needs things that do not exist, and nothing here records a **Result** per
+matchup. Restart the Baseline for another Game.
+
+How well a Decider *chooses* is measured without playing a Game at all, by
+`make assess` below. It delivers a number and never a win rate —
+[ADR-0014](../docs/adr/0014-a-decider-is-measured-against-a-judge.md) is why.
 
 There is deliberately **no `make bot-vs-bot`** that starts both. A backgrounded
 Bot that dies quietly is indistinguishable from a slow one, and under
@@ -295,6 +299,106 @@ different model or provider is not even that: it is an entry in
 `bot/gateway/config.yaml` and a `<PART>_BOT_DECIDER_MODEL` pointing at it, because the
 Bot only speaks OpenAI-compatible HTTP to one address and knows no provider's
 name. The local model was added that way and changed no TypeScript.
+## Assessing a Decider
+
+```sh
+make assess                     # the Candidate's Decider, as .env configures it
+make assess PART=baseline       # the Baseline's — Stockfish by default
+make assess SUITE=main          # which Suite; `main` by default
+```
+
+A **Decider** is put through a **Suite** of fixed **Positions**, a **Judge** says
+what each chosen **Move** **Cost**, and the **Assessment** is the pass plus
+everything needed to know what was measured. No **Game** is played and no win
+rate exists — [ADR-0014](../docs/adr/0014-a-decider-is-measured-against-a-judge.md)
+is why, and `GLOSSARY.md` defines the four words.
+
+**It needs no `docker compose up`, no seeded Users and no Gateway** unless the
+Decider being assessed is the `llm` one. It opens no browser either: it builds a
+`Choice` itself and calls `Decider.move()`.
+
+**No new config.** It reads the Part's existing `DECIDER` block —
+`<PART>_BOT_DECIDER`, `_MODEL`, `_BASE_URL`, `_KEY`, `_SKILL`, `_TIMEOUT_MS` — so
+it assesses precisely the Decider that `make bot-login PART=...` would play with.
+`PART=` names that block and nothing more: an Assessment logs nobody in, so
+`<PART>_BOT_USERNAME` and `_PASSWORD` are read by neither it nor anything it
+calls, and an Assessment has no **Part** in the glossary's sense.
+
+Two files land in `eval/results/<stamp>-<decider>/`: `rows.jsonl`, one line per
+Position as it goes, and `summary.md`, the provenance block and the six metrics.
+
+**`main` is the Suite that ships**: 200 Positions, exactly half with each
+**Colour** to move, sampled one per game from 1822 over-the-board classical games
+broadcast on Lichess. `eval/README.md` says where they came from and how to build
+another.
+
+### It measures a Decider and never a Bot
+
+The Bot's founding stance is that the UI is the only interface. **The harness
+does not hold that stance, because it is not a Bot.** Everything the UI path
+exercises is invisible to it: a **Move** the server refuses and excludes
+([ADR-0013](../docs/adr/0013-the-bot-predicts-legality-with-its-own-chess-js.md)),
+a displaced socket, a board that will not take a click, a **Clock** running out.
+A Decider that assesses well can still fail as a Bot, and `make bot-login` is
+still the only thing that says otherwise.
+
+### The Clock it shows is fabricated
+
+One fixed value, both sides equal, recorded in every Assessment. That is a known
+distortion and not a placeholder: `llm.ts` puts both **Clocks** into the prompt
+verbatim and tells the model to answer quickly when its own is low, so a full
+30-minute Clock on a Position at move 40 is a lie the model can read and a low
+one makes it answer fast and badly. The Stockfish Decider cannot see it at all,
+so this distorts exactly one of the two.
+
+### Assessing the Engine is the harness's own check
+
+```sh
+make assess PART=baseline       # stockfish at Skill Level 0
+```
+
+Expected shape: **low but non-zero Cost, near-zero Unusable rate, near-zero
+latency**. The harness can be wrong — a sign error in Cost, a **Colour** mix-up,
+a FEN mis-parse — and an LLM scoring badly looks exactly like a harness scoring
+everything badly. An **Engine** of known strength is the control that separates
+the two: a Stockfish Assessment with a high Unusable rate is a harness bug and
+never a chess result. It is also the only calibration point there is, since a
+Suite yields no Elo.
+
+### Reading two of them
+
+```sh
+make assess-compare A=bot/eval/results/<stamp>-<decider> B=bot/eval/results/<stamp>-<decider>
+```
+
+**Cost is heavy-tailed** — a handful of blunders dominate the mean — so two
+Assessments of the *same* Decider differ, often by more than the change you are
+trying to see. So this **declines rather than caveats**, three ways:
+
+| It says | When |
+| --- | --- |
+| `different suites` | the two **Suites** disagree by name or by hash. No numbers are printed at all: two Suites are two sets of **Positions**, so their means are not two measurements of one thing. |
+| `not a real difference` | the 95% intervals overlap. Whatever the two means are. |
+| `real` | the intervals are disjoint. It names which Decider is better and by how much. |
+
+A caveat printed under a number is read as a number, which is why the first two
+are refusals and exit non-zero rather than hedged answers.
+
+So the first thing to do with this harness is run `make assess` **twice on an
+unchanged Decider** and compare those two — the gap between them is the wobble
+every later comparison has to clear. Both Deciders are non-deterministic:
+`Skill Level` picks among near-best Moves and `llm.ts` sends no `temperature`.
+There is deliberately no `REPEATS` flag — if that wobble swamps the interval, the
+answer is a larger Suite, not repeats of a small one.
+
+### It takes about an hour, on purpose
+
+Strictly sequential: one Judge process, one Decider, one ask at a time. 200
+Positions at ~20s for a local 3B model is over an hour, and the Judge's search
+adds to it. Concurrency would cut that and ruin the latency metric — an Ollama
+serving four sequences at once reports a number about the queue, not about the
+model. This is run on purpose and never in CI. If the hour becomes the problem,
+the answer is a smaller Suite under a new name.
 
 ## Adding a Part
 
@@ -349,6 +453,9 @@ eventually win on time — stop both if you are done.
 | `src/reading.ts` | the wording of a **Result**, which is all the reading left outside `decider/` |
 | `src/fatal.ts` | the one failure that is not retried: a wrong premise |
 | `src/config.ts` | the `BOT_*` block, and which **Part** the run is |
+| `src/eval/` | the bench, the **Judge**, the **Cost** arithmetic, the **Suite** loader, builder and comparison. Opens no browser. |
+| `src/engine.ts` | a Stockfish child process speaking UCI, and nothing about **Games**. Shared by the Stockfish Decider and the Judge. |
+| `eval/` | the **Suites** and the **Assessments**, both tracked. See `eval/README.md`. |
 | `.run/` | a pidfile per **Part**, and `<part>/` for its screenshots and page dumps. Gitignored. |
 
 There is no build: `npm start` is `tsx src/main.ts`, which strips the types and
@@ -356,8 +463,10 @@ runs. `npm run typecheck` is `tsc --noEmit` and emits nothing. There is no
 `@playwright/test` either — this is a daemon, and a test runner's timeouts are
 the opposite of what it needs. `npm test` runs the pure modules — `decider/rules.ts`,
 `decider/parse.ts`, `reading.ts` and `config.ts` — under `node:test`, which is
-built in. Everything under `src/page/` is selector-bearing and untested by
-design. `typescript` and `@types/node` are the only
+built in, plus the pure half of the harness — `eval/cost.ts`, `eval/suite.ts` and
+`eval/stats.ts`. **Nothing spawns an engine and nothing reaches a Gateway under
+`npm test`**, which applies doubly to a Judge searching to depth 16. Everything
+under `src/page/` is selector-bearing and untested by design. `typescript` and `@types/node` are the only
 devDependencies, and neither is loaded at run time.
 
 ## Things that look like bugs and are not

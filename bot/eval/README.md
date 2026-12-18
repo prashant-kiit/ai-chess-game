@@ -1,0 +1,71 @@
+# bot/eval
+
+**Suites** and **Assessments**, both tracked, and both deleted by `rm -rf bot/`.
+
+| Path | Contents |
+| --- | --- |
+| `suites/<name>.json` | one **Suite**: the fixed **Positions**, each with the **Judge**'s cached verdict |
+| `results/<stamp>-<decider>/` | one **Assessment**: `rows.jsonl` and `summary.md` |
+
+Tracked on purpose, and `.scratch/` was not an option: it is gitignored, a Suite
+has to be tracked or two people cannot run the same one, and Assessments have to
+be tracked or they vanish on a fresh clone. Inside `bot/` is the honest place —
+the numbers describe a **Decider** that the delete takes with it, so numbers
+outliving it would describe nothing.
+
+The code is in `../src/eval/`, and `bot/README.md#assessing-a-decider` is how to
+run it.
+
+## `main`, the Suite that ships
+
+200 Positions — **exactly 100 with White to move and 100 with Black** — sampled
+one per game from 1822 over-the-board classical games, taken from 75 finished
+rounds of tournaments broadcast on Lichess: national team leagues
+(Schachbundesliga, 1. Bundesliga AUT, Allsvenskan, Eliteserien), two Swiss opens
+(Bonabanco Wroclaw, Sunway Sitges 2026) and a junior championship. Blitz, bullet,
+rapid and Chess960 broadcasts were excluded, because a bullet game is a real game
+and a bad **Position**: it is full of time-scramble blunders that measure the
+**Clock** rather than the chess.
+
+The file records its own source and sampling rule, and both are inside the hash.
+As built, no cached verdict is a mate and the Judge scores every Position within
+±495 centipawns, with a median of 45 — these are Positions with something to
+choose in, which is the whole point of the filters.
+
+## Building another one
+
+```sh
+cd bot
+npm run build-suite -- --name <name> --pgn games.pgn --source "where these games came from"
+```
+
+It needs **a PGN of real games**, which the builder does not generate: a puzzle
+set measures tactical sharpness and reports it as strength
+([ADR-0014](../../docs/adr/0014-a-decider-is-measured-against-a-judge.md)), and
+engine self-play is not real games either. One game yields at most one Position,
+and the ±500 filter and the **Colour** balance together dropped about one
+candidate in seven when `main` was built — so twice as many games as you want
+Positions is a comfortable margin, and `main` took 232 candidates to fill 200.
+
+`--source` has no default, because it is the sentence that makes "sampled from
+real games" checkable by somebody reading the Suite a year later.
+
+That run searches every candidate Position at depth 16 and takes a few minutes.
+It is paid once: the verdicts are cached in the file, which halves the Judge's
+work in every Assessment after it. It **refuses to overwrite** an existing Suite,
+and checks that before it searches anything.
+
+## A Suite is never edited in place
+
+Append to it, or replace it under a new name. Every Assessment records the
+Suite's name **and a hash of its file**, so an edited Suite cannot be passed off
+as the one last month's number came from. That is the whole enforcement: the rule
+is this sentence, and the hash is what makes it true.
+
+`make assess-compare` reads the hash out of both Assessments and declines to
+compare two Suites at all, however close the numbers look.
+
+Changing the Judge changes the hash too — its engine build, depth and skill are
+all recorded inside the file — which makes it a new Suite under a new name rather
+than a quiet reinterpretation of old numbers. `make assess` refuses a Suite whose
+recorded Judge is not the one it is about to run.

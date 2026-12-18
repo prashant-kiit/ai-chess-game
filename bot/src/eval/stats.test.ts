@@ -1,0 +1,177 @@
+/** The metrics and the bootstrap interval, over rows written by hand.
+ *
+ * The interval is tested as *reproducible and sane*, not against a number
+ * copied out of a previous run: the PRNG is seeded, so one sample gives one
+ * interval, and the interval must bracket the mean it is an interval for
+ * (`.scratch/eval-harness/spec.md#testing`).
+ */
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import type { Row } from "./rows.ts";
+import { type Side, comparisonOf, intervalOf, metricsOf } from "./stats.ts";
+
+/** A Position the Decider answered. */
+function answered(index: number, cost: number, latencyMs = 100, chosen = "e2e4"): Row {
+  return {
+    index,
+    fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+    own: "white",
+    chosen,
+    best: "e2e4",
+    cost,
+    latencyMs,
+    failure: null,
+    reason: null,
+  };
+}
+
+/** One it did not. */
+function failed(index: number, failure: "unusable" | "transient"): Row {
+  return { ...answered(index, 0), chosen: null, cost: null, failure, reason: "because" };
+}
+
+test("the bootstrap over a fixed input is the same interval every time", () => {
+  const sample = [0, 0, 5, 12, 20, 35, 60, 120, 400, 1000];
+
+  const once = intervalOf(sample);
+  const twice = intervalOf(sample);
+
+  assert.deepEqual(once, twice);
+});
+
+test("the interval brackets the mean it is an interval for", () => {
+  const sample = [0, 0, 5, 12, 20, 35, 60, 120, 400, 1000];
+  const mean = sample.reduce((total, value) => total + value, 0) / sample.length;
+
+  const interval = intervalOf(sample);
+
+  assert.ok(interval !== null);
+  assert.ok(interval.low < mean, `${interval.low} should be below ${mean}`);
+  assert.ok(interval.high > mean, `${interval.high} should be above ${mean}`);
+});
+
+test("a sample with no spread has an interval with no width", () => {
+  assert.deepEqual(intervalOf([40, 40, 40, 40]), { low: 40, high: 40 });
+});
+
+test("a sample too small to resample has no interval", () => {
+  assert.equal(intervalOf([]), null);
+  assert.equal(intervalOf([40]), null);
+});
+
+test("a wider sample gives a narrower interval, which is the point of having one", () => {
+  const few = intervalOf([0, 10, 20, 30, 1000]);
+  const many = intervalOf(Array.from({ length: 200 }, (_, at) => [0, 10, 20, 30, 1000][at % 5] ?? 0));
+
+  assert.ok(few !== null && many !== null);
+  assert.ok(many.high - many.low < few.high - few.low);
+});
+
+
+test("cost metrics are over answered positions, failure rates over all of them", () => {
+  const metrics = metricsOf([
+    answered(0, 0),
+    answered(1, 100),
+    answered(2, 400),
+    failed(3, "unusable"),
+    failed(4, "transient"),
+  ]);
+
+  assert.equal(metrics.positions, 5);
+  assert.equal(metrics.answered, 3);
+  // Mean over the three with a Cost, and not over five with two zeros invented.
+  assert.equal(metrics.acpl, 500 / 3);
+  assert.equal(metrics.medianCost, 100);
+  // One of three above 300.
+  assert.equal(metrics.blunderRate, 1 / 3);
+  // One of five, because an unusable answer is a thing the Decider did.
+  assert.equal(metrics.unusableRate, 1 / 5);
+  assert.equal(metrics.transientRate, 1 / 5);
+});
+
+test("top-1 match counts the judge's best move, over answered positions", () => {
+  const metrics = metricsOf([
+    answered(0, 0, 100, "e2e4"),
+    answered(1, 30, 100, "d2d4"),
+    failed(2, "transient"),
+  ]);
+
+  assert.equal(metrics.top1, 1 / 2);
+});
+
+test("median latency is over asks that produced a move", () => {
+  // A transient is usually a timeout, so its latency is the timeout setting
+  // read back rather than anything about the model.
+  const metrics = metricsOf([
+    answered(0, 0, 100),
+    answered(1, 0, 300),
+    { ...failed(2, "transient"), latencyMs: 20_000 },
+  ]);
+
+  assert.equal(metrics.medianLatencyMs, 200);
+});
+
+test("an assessment where nothing was answered has no cost metrics, not zero ones", () => {
+  const metrics = metricsOf([failed(0, "transient"), failed(1, "unusable")]);
+
+  assert.equal(metrics.acpl, null);
+  assert.equal(metrics.medianCost, null);
+  assert.equal(metrics.interval, null);
+  assert.equal(metrics.blunderRate, null);
+  assert.equal(metrics.top1, null);
+  assert.equal(metrics.transientRate, 0.5);
+});
+
+/** One side of a comparison, with everything but the part under test held
+ *  fixed. Two Assessments of one Suite unless a test says otherwise. */
+function side(label: string, acpl: number, low: number, high: number): Side {
+  return { label, suite: "main", suiteHash: "sha256:abc", acpl, interval: { low, high } };
+}
+
+test("overlapping intervals are not a real difference, whatever the means say", () => {
+  // 40 cp apart, and the tool still refuses: that gap is inside what two
+  // assessments of one unchanged decider differ by.
+  const verdict = comparisonOf(side("a", 60, 10, 110), side("b", 100, 50, 150));
+
+  assert.equal(verdict.kind, "not a real difference");
+});
+
+test("intervals that merely touch are still an overlap", () => {
+  assert.equal(comparisonOf(side("a", 60, 10, 50), side("b", 100, 50, 150)).kind, "not a real difference");
+});
+
+test("disjoint intervals are a real difference, and lower cost is better", () => {
+  const verdict = comparisonOf(side("a", 60, 10, 90), side("b", 300, 200, 400));
+
+  assert.equal(verdict.kind, "real");
+  assert.equal(verdict.kind === "real" && verdict.better, "a");
+  assert.equal(verdict.kind === "real" && verdict.worse, "b");
+  assert.equal(verdict.kind === "real" && verdict.byCp, 240);
+});
+
+test("two suites are not compared at all — the tool declines", () => {
+  const one = side("a", 60, 10, 90);
+  const other = { ...side("b", 300, 200, 400), suite: "other" };
+
+  const verdict = comparisonOf(one, other);
+
+  // Not "real", even though the intervals are disjoint by 110 cp: two suites
+  // are two sets of positions, so the means are not two measurements of one
+  // thing.
+  assert.equal(verdict.kind, "different suites");
+});
+
+test("one suite edited in place is caught by the hash, not the name", () => {
+  const one = side("a", 60, 10, 90);
+  const other = { ...side("b", 300, 200, 400), suiteHash: "sha256:def" };
+
+  assert.equal(comparisonOf(one, other).kind, "different suites");
+});
+
+test("an assessment that answered nothing is declined, not read as zero cost", () => {
+  const empty: Side = { label: "b", suite: "main", suiteHash: "sha256:abc", acpl: null, interval: null };
+
+  assert.equal(comparisonOf(side("a", 60, 10, 90), empty).kind, "nothing to compare");
+});

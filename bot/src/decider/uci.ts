@@ -22,15 +22,31 @@ const NO_MOVE = ["(none)", "0000", "a1a1"];
  * line by line sees dozens of `info` lines before the answer.
  */
 export function bestmoveFrom(line: string): string | null {
-  const named = BESTMOVE.exec(line.trim())?.groups?.move;
-  if (named === undefined) return null;
+  const answer = bestmoveOf(line);
+  if (answer === null) return null;
 
-  // Not a special case worth handling: the Bot does not ask when there is
-  // nothing to choose from (`types.ts` — `moves` is never empty), so an Engine
-  // answering "no move" in a Position with legal Moves has malfunctioned, and
-  // inventing one on its behalf is the thing no Decider does.
-  if (NO_MOVE.includes(named)) {
+  // Not a special case worth handling *here*: the Bot does not ask when there
+  // is nothing to choose from (`types.ts` — `moves` is never empty), so an
+  // Engine answering "no move" in a Position with legal Moves has
+  // malfunctioned, and inventing one on its behalf is the thing no Decider
+  // does. A **Judge** is the one caller for which "no move" is an ordinary
+  // answer, and it reads `bestmoveOf` instead.
+  if (answer.move === null) {
     throw new Unusable(`answered with no move: ${JSON.stringify(line.trim().slice(0, 120))}`);
   }
-  return named;
+  return answer.move;
+}
+
+/** The same line, read without judging what it says.
+ *
+ * `null` for a line that is not a `bestmove` line at all, and `{ move: null }`
+ * for one that says there is no Move. The distinction matters only to a
+ * **Judge**, which searches **Positions** a chosen **Move** led to — and a Move
+ * that was mate leads to a Position with no Move in it, which is the answer and
+ * not a malfunction.
+ */
+export function bestmoveOf(line: string): { move: string | null } | null {
+  const named = BESTMOVE.exec(line.trim())?.groups?.move;
+  if (named === undefined) return null;
+  return { move: NO_MOVE.includes(named) ? null : named };
 }

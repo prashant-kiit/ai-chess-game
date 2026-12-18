@@ -79,7 +79,7 @@ nuke: ## Stop everything and DELETE the database volume
 # bot-login and bot-resume run on the host, not in a container — a headful
 # browser needs a display. Only seed-bot goes through the backend container.
 
-.PHONY: seed-bot bot-deps bot-login bot-logout bot-resume gateway-up gateway-down bot-login-llm bot-login-stockfish ollama-check
+.PHONY: seed-bot bot-modules bot-deps bot-login bot-logout bot-resume gateway-up gateway-down bot-login-llm bot-login-stockfish ollama-check assess assess-compare
 
 BOT_DIR := bot
 
@@ -88,6 +88,10 @@ BOT_DIR := bot
 # a Bot-vs-Bot game. There is deliberately no target that starts both, and no
 # `baseline-login` family — see `.scratch/bot-vs-bot/spec.md#running-it`.
 PART ?= candidate
+# Which Suite `make assess` runs. An argument and not config: `.env` holds the
+# DECIDER block an Assessment reads, and a second EVAL_* block would be a second
+# source of truth — see `.scratch/eval-harness/spec.md#running-it`.
+SUITE ?= main
 # Recursive, so a `PART=` on the command line is the one that gets upcased.
 PART_UPPER = $(shell echo $(PART) | tr a-z A-Z)
 BOT_PID = $(BOT_DIR)/.run/$(PART).pid
@@ -102,8 +106,14 @@ seed-bot: ## Create both Bots' users from the BOT_* block of .env
 # `playwright install` is a sub-second no-op once Chromium is in the per-user
 # cache — which is not under node_modules, so testing for that would skip the
 # install on a tree that has the dependencies and not the browser.
-bot-deps:
+#
+# Split in two because `make assess` opens no browser: a bench that downloaded
+# Chromium on a fresh clone would be downloading it for something that never
+# starts one.
+bot-modules:
 	@test -d $(BOT_DIR)/node_modules || (cd $(BOT_DIR) && npm install)
+
+bot-deps: bot-modules
 	@cd $(BOT_DIR) && npx playwright install chromium
 
 bot-login: bot-deps ## Run the Bot in the foreground: watch it play, Ctrl-C to disconnect
@@ -168,6 +178,30 @@ bot-login-llm: bot-deps ## Run the Bot with the LLM Decider instead of what .env
 # names `cd bot && npm install`.
 bot-login-stockfish: bot-deps ## Run the Bot with the Stockfish Decider instead of what .env says
 	cd $(BOT_DIR) && BOT_PART=$(PART) $(PART_UPPER)_BOT_DECIDER=stockfish npm start
+
+# Needs no `docker compose up`, no seeded Users and no Gateway unless the
+# Decider being assessed is the `llm` one: the bench opens no browser, logs
+# nobody in, starts no Game and never touches the server. PART= names the
+# DECIDER block it reads and nothing more — an Assessment has no Part in the
+# glossary's sense, because it logs nobody in.
+#
+# It measures a Decider and never a Bot. `make bot-login` is still the only
+# thing that says a Decider works through the UI.
+assess: bot-modules ## Put a Part's Decider through a Suite and write an Assessment
+	cd $(BOT_DIR) && BOT_PART=$(PART) npm run --silent assess -- $(SUITE)
+
+# Two Assessments in, one verdict out, and it declines rather than caveats: two
+# over different Suites get a refusal and no numbers at all, and two whose 95%
+# intervals overlap get "not a real difference" rather than a hedged one. Cost is
+# heavy-tailed, so two Assessments of one unchanged Decider differ — often by
+# more than the change somebody is trying to see.
+assess-compare: ## Compare two Assessments: make assess-compare A=<dir> B=<dir>
+	@test -n "$(A)" -a -n "$(B)" || \
+		(echo 'usage: make assess-compare A=bot/eval/results/<stamp>-<decider> B=...' && exit 1)
+# `abspath`, not `$(CURDIR)/`: the target runs from bot/, so a path relative to
+# the repo root has to be resolved before the cd — and prefixing CURDIR would
+# mangle the absolute path somebody pasted out of the log line that printed it.
+	cd $(BOT_DIR) && npm run --silent compare -- "$(abspath $(A))" "$(abspath $(B))"
 
 # --- infra: the ephemeral base box (infra/) ---
 #

@@ -1,0 +1,2 @@
+Assessments are tracked, so this directory has to exist on a fresh clone even
+while it is empty: an Assessment that vanished on a clone would describe nothing.

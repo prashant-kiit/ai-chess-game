@@ -158,3 +158,21 @@ _Avoid_: Forfeit, quit, abandon, walkover
 **Timeout**:
 The **Termination** in which a **Player**'s **Clock** reached zero, giving the **Result** to their **Opponent**. Nobody claims it and nobody has to be watching: it happens the moment the Clock empties, whether or not either **Player** is **Online**.
 _Avoid_: Flag, flag fall, time forfeit, expiry, loss on time, abandonment
+
+### Measurement
+
+**Suite**:
+A fixed list of **Positions** a **Decider** is put through, the same ones every time it is named. A Suite is never edited in place: it is appended to, or replaced under a new name, so two **Assessments** naming the same Suite are known to have faced the same Positions.
+_Avoid_: test set, dataset, benchmark, corpus, positions file
+
+**Judge**:
+An **Engine** consulted to say what a **Position** is worth, never to choose a **Bot**'s **Move**. That is the whole of what separates it from a **Decider**: nothing a Judge answers reaches a board. How strong it is and how deep it searches belong to the Judge and not to the run — a Judge that varied would make two **Assessments** incomparable, which is the one thing it exists to prevent.
+_Avoid_: reference, oracle, evaluator, ground truth, scorer — *reference* is already excluded by **Baseline**, and a Judge is not one.
+
+**Cost**:
+How much worse a chosen **Move** left a **Position** than the best **Move** would have, as a **Judge** values both from the chooser's own **Colour**. The best Move costs nothing and no Cost is negative. Centipawns are how a Cost is written down, never what it is — `cp` for one Cost and `acpl` for a mean, named after the unit the way `fen` and `uci` are named after their notations.
+_Avoid_: loss, error, regret, delta, eval drop, centipawn loss — the last names the encoding, not the concept.
+
+**Assessment**:
+One pass of one **Decider** over one **Suite**, together with everything needed to know what was measured: which Suite, which **Judge**, and how the Decider was configured. An Assessment says how well a Decider chose and never how a **Game** ended — it contains no Games, no **Players** and no **Results**.
+_Avoid_: evaluation, eval, run, benchmark, score, report card — a *run* is already a **Bot** process, and a *score* is excluded by **Result**.

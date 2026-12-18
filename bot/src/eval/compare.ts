@@ -1,0 +1,102 @@
+/** `make assess-compare`: two **Assessments** in, one verdict out.
+ *
+ * It exists because the alternative is a person eyeballing two means. **Cost**
+ * is heavy-tailed, so two Assessments of the *same* unchanged **Decider**
+ * differ — often by more than the change somebody is trying to see — and the
+ * interval in each `summary.md` is only useful if something actually applies it.
+ *
+ * **It declines rather than caveats**
+ * (`.scratch/eval-harness/spec.md#when-a-difference-is-real`). Two Assessments
+ * over different **Suites** get a refusal and no numbers at all; two whose
+ * intervals overlap get "not a real difference" and not a hedged one. A caveat
+ * printed under a number is read as a number.
+ *
+ * The rule itself is in `stats.ts`, beside the interval it is about and under
+ * test. This file is the part that reads two directories.
+ */
+
+import { readFileSync } from "node:fs";
+import { basename, join } from "node:path";
+
+import { log, messageOf } from "../log.ts";
+import { readRows } from "./rows.ts";
+import { type Side, comparisonOf, metricsOf } from "./stats.ts";
+
+try {
+  main();
+  process.exit(0);
+} catch (error) {
+  log(messageOf(error).split("\n")[0] ?? "failed");
+  process.exit(1);
+}
+
+function main(): void {
+  const [one, other] = directories();
+  const comparison = comparisonOf(sideOf(one), sideOf(other));
+
+  log(`${comparison.kind}`);
+  if (comparison.kind === "real") {
+    log(
+      `${comparison.better} is better than ${comparison.worse} by ` +
+        `${comparison.byCp.toFixed(1)} cp of mean cost, and the 95% intervals do not overlap.`,
+    );
+    return;
+  }
+
+  log(comparison.why);
+  // Non-zero, because this is a question that was asked and not answered. The
+  // two kinds are different mistakes — a Suite mix-up and an Assessment with
+  // nothing in it — but both mean the operator has to go and do something.
+  if (comparison.kind !== "not a real difference") process.exit(1);
+}
+
+/** One Assessment reduced to what comparing needs.
+ *
+ * The numbers come from `rows.jsonl`, recomputed rather than scraped out of the
+ * `summary.md` that was written beside it: the rows are the measurement, and
+ * the summary is a rendering of them. The Suite's identity has to come from the
+ * summary, because that is the only one of the two files that records it.
+ */
+function sideOf(dir: string): Side {
+  const metrics = metricsOf(readRows(readFileSync(join(dir, "rows.jsonl"), "utf8")));
+  const summary = readFileSync(join(dir, "summary.md"), "utf8");
+
+  return {
+    label: basename(dir),
+    suite: provenance(summary, "suite", dir),
+    suiteHash: provenance(summary, "suite hash", dir),
+    acpl: metrics.acpl,
+    interval: metrics.interval,
+  };
+}
+
+/** One row out of a `summary.md` provenance table.
+ *
+ * Parsing our own output, which is the price of "two files per Assessment": the
+ * **Suite**'s name and hash are provenance and provenance lives in the summary.
+ * A third file holding them would be a third place for them to be wrong.
+ */
+function provenance(summary: string, key: string, dir: string): string {
+  const found = new RegExp(`^\\|\\s*${key}\\s*\\|\\s*(.+?)\\s*\\|\\s*$`, "m").exec(summary);
+  const value = found?.[1]?.replaceAll("`", "");
+  if (value === undefined || value === "") {
+    throw new Error(`${join(dir, "summary.md")} has no "${key}" row — is it an assessment?`);
+  }
+  return value;
+}
+
+/** The two directories to compare.
+ *
+ * Exactly two, and named rather than guessed at: "the last two" would compare
+ * two Assessments of the same Decider as readily as the two somebody meant, and
+ * silently.
+ */
+function directories(): [string, string] {
+  const [one, other, ...rest] = process.argv.slice(2);
+  if (one === undefined || other === undefined || rest.length > 0) {
+    throw new Error(
+      "usage: npm run compare -- <assessment dir> <assessment dir> — exactly two, under bot/eval/results/",
+    );
+  }
+  return [one, other];
+}

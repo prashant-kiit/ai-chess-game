@@ -34,3 +34,15 @@ export function setPart(name: string): void {
 export function log(event: string): void {
   console.log(`${new Date().toTimeString().slice(0, 8)} [${part}] ${event}`);
 }
+
+/** A thrown thing as a sentence.
+ *
+ * Here because every caller of it is about to put the result in a log line or
+ * in an error message a person reads. Not `main.ts`'s `oneLine`, which keeps
+ * only the first line: that one exists for a Playwright failure carrying thirty
+ * lines of its own call log, and truncating an engine's or a loader's single
+ * sentence would lose the half that says what was wrong.
+ */
+export function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}

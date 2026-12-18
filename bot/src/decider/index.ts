@@ -17,7 +17,7 @@
  * (`.scratch/remove-random-and-hosted-models/spec.md#exactly-one-decider`).
  */
 
-import type { Config, DeciderConfig } from "../config.ts";
+import type { DeciderConfig } from "../config.ts";
 import { llmDecider } from "./llm.ts";
 import { stockfishDecider } from "./stockfish.ts";
 import type { Decider } from "./types.ts";
@@ -42,8 +42,7 @@ export function isDeciderKind(name: string): name is DeciderConfig["kind"] {
 /** Build the configured Decider. Exhaustive over the union, so there is no
  *  unknown-name branch to write: `config.ts` has already turned a name that is
  *  not one of these into a startup error naming the ones that are. */
-export function deciderFrom(config: Config): Decider {
-  const decider = config.decider;
+export function deciderFrom(decider: DeciderConfig): Decider {
   switch (decider.kind) {
     case "llm":
       return llmDecider(decider);
