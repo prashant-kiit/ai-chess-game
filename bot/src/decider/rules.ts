@@ -80,6 +80,32 @@ export function afterMove(fen: string, uci: string): string {
   return chess.fen();
 }
 
+/** The Position a whole line leads to, in FEN, or `null` for a line this
+ *  library would not replay.
+ *
+ * For the `guided` prompt, which shows each **Shortlisted** Move's principal
+ * variation and then where the pieces stood at the end of it — an LLM reading
+ * `describePieces` of the final Position does not have to replay six plies in
+ * its head to see what the line was for.
+ *
+ * The line comes in **SAN**, because that is what a **Shortlist** carries
+ * (`search/src/san.ts`), which makes this the one place where two chess
+ * libraries have to agree on a notation. `null` rather than a throw when they do
+ * not: a line that cannot be replayed costs the prompt one paragraph, and
+ * costing it the whole Turn would be the tail wagging the dog.
+ */
+export function afterLine(fen: string, line: readonly string[]): string | null {
+  const chess = new Chess(fen);
+  for (const san of line) {
+    try {
+      chess.move(san);
+    } catch {
+      return null;
+    }
+  }
+  return chess.fen();
+}
+
 /** Whether the side to move is in check.
  *
  * Read from the Position rather than `.game-check`, which the app renders for

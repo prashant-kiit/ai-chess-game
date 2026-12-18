@@ -20,7 +20,8 @@ import { basename, join } from "node:path";
 
 import { log, messageOf } from "../log.ts";
 import { readRows } from "./rows.ts";
-import { type Side, comparisonOf, metricsOf } from "./stats.ts";
+import { type ShortlistFigures, type Side, comparisonOf, metricsOf } from "./stats.ts";
+import { percent } from "./summary.ts";
 
 try {
   main();
@@ -32,7 +33,21 @@ try {
 
 function main(): void {
   const [one, other] = directories();
-  const comparison = comparisonOf(sideOf(one), sideOf(other));
+  const mine = sideOf(one);
+  const theirs = sideOf(other);
+  const comparison = comparisonOf(mine.side, theirs.side);
+
+  // Before the verdict, because they are about what each Assessment *was* and
+  // the verdict is about the pair. An Assessment whose LLM ratified half its
+  // Moves has an `acpl` that is mostly the Search's, and a reader comparing it
+  // against anything has to know that first.
+  //
+  // **Except on different Suites, which get no numbers at all**, the Shortlist
+  // figures included: a refusal with a table above it is read as a comparison
+  // with a caveat, which is the one thing this tool does not do.
+  if (comparison.kind !== "different suites") {
+    for (const side of [mine, theirs]) logFigures(side);
+  }
 
   log(`${comparison.kind}`);
   if (comparison.kind === "real") {
@@ -50,6 +65,31 @@ function main(): void {
   if (comparison.kind !== "not a real difference") process.exit(1);
 }
 
+/** What each side did at its **Shortlist**, if it had one.
+ *
+ * `compare.ts` does for these columns what it does for every other number in a
+ * row: reads them back out of `rows.jsonl` and says what they were. It does not
+ * put an interval around them — the rule this tool enforces is about `acpl`, and
+ * a ratification rate with a made-up interval would be a second verdict nobody
+ * tested.
+ */
+function logFigures({ side, shortlists: figures }: Assessment): void {
+  if (figures === null) return;
+
+  log(
+    `${side.label}: the LLM was asked about ${figures.asked} of ${figures.positions} ` +
+      `shortlisted positions, ratified ${percent(figures.ratificationRate)}, overrode the head ` +
+      `on ${figures.overrode}` +
+      (figures.overrodeAcpl === null || figures.headAcpl === null
+        ? ""
+        : ` at ${figures.overrodeAcpl.toFixed(1)} cp against the head's ${figures.headAcpl.toFixed(1)}`),
+  );
+}
+
+/** One Assessment, as this file reads it: the two numbers the verdict is about,
+ *  and what its Shortlist did. */
+type Assessment = { side: Side; shortlists: ShortlistFigures | null };
+
 /** One Assessment reduced to what comparing needs.
  *
  * The numbers come from `rows.jsonl`, recomputed rather than scraped out of the
@@ -57,16 +97,19 @@ function main(): void {
  * the summary is a rendering of them. The Suite's identity has to come from the
  * summary, because that is the only one of the two files that records it.
  */
-function sideOf(dir: string): Side {
+function sideOf(dir: string): Assessment {
   const metrics = metricsOf(readRows(readFileSync(join(dir, "rows.jsonl"), "utf8")));
   const summary = readFileSync(join(dir, "summary.md"), "utf8");
 
   return {
-    label: basename(dir),
-    suite: provenance(summary, "suite", dir),
-    suiteHash: provenance(summary, "suite hash", dir),
-    acpl: metrics.acpl,
-    interval: metrics.interval,
+    side: {
+      label: basename(dir),
+      suite: provenance(summary, "suite", dir),
+      suiteHash: provenance(summary, "suite hash", dir),
+      acpl: metrics.acpl,
+      interval: metrics.interval,
+    },
+    shortlists: metrics.shortlists,
   };
 }
 

@@ -175,3 +175,100 @@ test("an assessment that answered nothing is declined, not read as zero cost", (
 
   assert.equal(comparisonOf(side("a", 60, 10, 90), empty).kind, "nothing to compare");
 });
+
+/** The four figures an Assessment of a Shortlist-backed Decider adds.
+ *
+ * The last of them is the verdict on the LLM and nothing else in the harness can
+ * produce it, so it is tested against worked numbers rather than against a
+ * previous run: the rows below say the LLM overrode the head on two Positions,
+ * costing 100 and 40 against the head's 20 and 10 on the same two.
+ */
+
+/** A Position with a Shortlist behind it. `chose` is the index into it, and
+ *  `headCost` is what the head would have Cost — recorded only where the two
+ *  differ, because where they agree it is the same number as `cost`. */
+function shortlisted(
+  index: number,
+  cost: number,
+  chose: number,
+  ratified: boolean,
+  of = 3,
+  headCost: number | null = null,
+): Row {
+  return {
+    ...answered(index, cost),
+    shortlist: Array.from({ length: of }, (_, at) => ({
+      uci: `e2e${at + 1}`,
+      score: { cp: -at },
+    })),
+    chose,
+    ratified,
+    ...(headCost === null ? {} : { headCost }),
+  };
+}
+
+test("an Assessment with no Shortlists reports nothing about them", () => {
+  // The `llm` and `stockfish` Deciders have none, and their summaries must not
+  // grow a section of dashes.
+  assert.equal(metricsOf([answered(0, 10), answered(1, 20)]).shortlists, null);
+});
+
+test("the ratification rate is over the Positions the LLM was actually asked", () => {
+  const rows = [
+    // Two candidates: asked, and answered.
+    shortlisted(0, 10, 1, false, 2, 20),
+    // Asked, and would not name one of them.
+    shortlisted(1, 30, 0, true, 2),
+    // One candidate: nothing to choose between, so never asked. It is not a
+    // Position the LLM failed to answer, and counting it as one would read as a
+    // Decider that is working when it is not.
+    shortlisted(2, 0, 0, false, 1),
+  ];
+
+  const shortlists = metricsOf(rows).shortlists;
+  assert.ok(shortlists !== null);
+  assert.equal(shortlists.positions, 3);
+  assert.equal(shortlists.asked, 2);
+  assert.equal(shortlists.ratificationRate, 0.5);
+});
+
+test("choosing the head is not a disagreement, and a ratification never is", () => {
+  const rows = [
+    shortlisted(0, 10, 0, false),
+    shortlisted(1, 10, 1, false, 3, 10),
+    shortlisted(2, 10, 0, true),
+    shortlisted(3, 10, 2, false, 3, 10),
+  ];
+
+  const shortlists = metricsOf(rows).shortlists;
+  assert.ok(shortlists !== null);
+  // Two of the four asked: the two with a non-zero index.
+  assert.equal(shortlists.disagreementRate, 0.5);
+});
+
+/** The line the feature was built to print. */
+test("the overrides are costed against what the head would have cost", () => {
+  const rows = [
+    shortlisted(0, 100, 1, false, 3, 20),
+    shortlisted(1, 40, 2, false, 3, 10),
+    // Agreed with the head, so it is in neither number.
+    shortlisted(2, 5, 0, false),
+  ];
+
+  const shortlists = metricsOf(rows).shortlists;
+  assert.ok(shortlists !== null);
+  assert.equal(shortlists.overrode, 2);
+  assert.equal(shortlists.overrodeAcpl, 70);
+  assert.equal(shortlists.headAcpl, 15);
+});
+
+test("a Position the Decider failed is in no Shortlist rate", () => {
+  // A `Transient` has no Move and no index, so it is not an override, not a
+  // ratification, and not a Position the LLM was asked about and answered.
+  const rows = [shortlisted(0, 10, 1, false, 3, 10), failed(1, "transient")];
+
+  const shortlists = metricsOf(rows).shortlists;
+  assert.ok(shortlists !== null);
+  assert.equal(shortlists.positions, 1);
+  assert.equal(shortlists.overrode, 1);
+});

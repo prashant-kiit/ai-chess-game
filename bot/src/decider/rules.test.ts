@@ -9,7 +9,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { describePieces, inCheck, legalMoves, opponentMoves, sideToMove } from "./rules.ts";
+import {
+  afterLine,
+  describePieces,
+  inCheck,
+  legalMoves,
+  opponentMoves,
+  sideToMove,
+} from "./rules.ts";
 
 const OPENING = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
@@ -83,4 +90,25 @@ test("the pieces are written out heaviest first, for a model that misreads FEN",
 
 test("a side down to its king says so rather than listing nothing", () => {
   assert.equal(describePieces("7k/8/8/8/8/8/1P6/7K w - - 0 1"), "White: K h1, P b2\nBlack: K h8");
+});
+
+/** Where a **Shortlisted** line ends up, which is what the `guided` prompt
+ *  describes the pieces of. The line arrives in SAN from `search/`'s own
+ *  generator, so this is two chess libraries agreeing — and the one place they
+ *  could disagree is the only reason it answers `null` rather than throwing.
+ */
+test("a line in SAN ends in the Position it leads to", () => {
+  // 1. e4 e5 2. Nf3, from the start.
+  const after = afterLine(OPENING, ["e4", "e5", "Nf3"]);
+  assert.equal(after, "rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2");
+});
+
+test("an empty line ends where it started", () => {
+  assert.equal(afterLine(OPENING, []), OPENING);
+});
+
+test("a line this library will not replay is unknown, not an error", () => {
+  // Nothing is to be gained by throwing: the prompt simply omits the pieces for
+  // a line it could not follow, and still shows the Move and the line itself.
+  assert.equal(afterLine(OPENING, ["e4", "Qxh8"]), null);
 });

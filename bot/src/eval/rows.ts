@@ -11,6 +11,7 @@
 
 import { appendFileSync } from "node:fs";
 
+import type { Value } from "../decider/types.ts";
 import type { Colour } from "../reading.ts";
 
 /** Why a Position has no **Cost**. Exactly the two a **Decider** may raise — a
@@ -39,6 +40,30 @@ export type Row = {
   /** What the Decider said when it failed, as it said it. An LLM answering with
    *  a Move nobody offered has told you something a Cost cannot. */
   reason: string | null;
+
+  /** The **Shortlist** it chose from: the **Moves** in order, best first, with
+   *  what the **Search** valued each at.
+   *
+   * **Absent and not `null`** for a Decider that produces no Shortlist, so an
+   * `llm` or `stockfish` row is byte-identical to what it was before these
+   * columns existed — `JSON.stringify` omits an `undefined` field, and two
+   * Assessments of one Decider across this change have to stay comparable. */
+  shortlist?: { uci: string; score: Value }[];
+  /** Which of them it chose, as an index. `0` is the head. */
+  chose?: number;
+  /** Whether the LLM failed to name a Shortlisted Move and the head was played
+   *  (ADR-0015). */
+  ratified?: boolean;
+  /** What the **head** of the Shortlist would have Cost on this Position.
+   *
+   * **The fourth column, and the only one `08` did not ask for.** The summary it
+   * asks for reports `acpl` over the overrides *against the `acpl` the head
+   * would have scored on those same Positions*, and nothing else in a row can
+   * produce that second number: the head was not played, so the **Judge** never
+   * valued it. So the bench values it, on the Positions where the two differ and
+   * nowhere else — one extra Judge search per override, which is the price of
+   * the one line the feature was built to print. */
+  headCost?: number;
 };
 
 /** Append one row. Synchronous on purpose: the next thing this process does is

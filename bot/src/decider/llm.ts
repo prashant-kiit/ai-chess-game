@@ -15,7 +15,7 @@
  * (`.scratch/remove-random-and-hosted-models/spec.md#exactly-one-decider`).
  */
 
-import type { DeciderConfig } from "../config.ts";
+import type { DeciderConfig, GatewayConfig } from "../config.ts";
 import { Fatal } from "../fatal.ts";
 import { log } from "../log.ts";
 import { sleep } from "../page/waits.ts";
@@ -71,8 +71,12 @@ const UNKNOWNS =
  *
  * Four clauses, not an essay. The Decider used to be told only to choose "the
  * one you judge best", which named no objective at all.
+ *
+ * Exported because `prompt.ts` asks a different question of the same model and
+ * wants the same objective: two copies of this sentence would be two objectives
+ * the moment somebody edited one of them.
  */
-const OBJECTIVE =
+export const OBJECTIVE =
   "Play to win. Before choosing, consider your opponent's best reply. Prefer " +
   "moves that deliver mate or win material, and do not leave your own pieces " +
   "hanging for nothing.";
@@ -82,19 +86,36 @@ const OBJECTIVE =
  * A reasoning model will otherwise happily think for thirty seconds of a
  * five-minute Clock, which loses Games on time that it was winning on the
  * board. Advisory, because nothing here can cap the model's reasoning — the
- * gateway holds that knowledge, not the Bot.
+ * gateway holds that knowledge, not the Bot. For `guided` it is more than
+ * advisory in effect: the LLM's call comes out of the same budget as the
+ * **Search** that produced its candidates.
+ *
+ * Exported with `OBJECTIVE`, and for the same reason.
  */
-const PACE =
+export const PACE =
   "Your clock is running while you think. If it is low, answer quickly with a " +
   "sound move rather than reasoning longer for a better one.";
 
 type LlmConfig = Extract<DeciderConfig, { kind: "llm" }>;
 
 /** One turn of the conversation, as the gateway's API writes it. */
-type Message = { role: string; content: string };
+export type Message = { role: string; content: string };
+
+/** One question to the gateway, retried while the failure looks temporary, for
+ *  a Decider that has its own question to ask.
+ *
+ * The whole of the gateway in one function, so `guided.ts` reaches it without
+ * reimplementing the POST, the backoff, the `Fatal`/`Transient` split or the
+ * header a local gateway must not be sent. What a Decider supplies is the
+ * question; what this supplies is the asking.
+ */
+export function asking(config: GatewayConfig): (messages: Message[]) => Promise<string> {
+  const endpoint = `${config.baseUrl}/chat/completions`;
+  return async (messages) => await ask(config, endpoint, messages);
+}
 
 export function llmDecider(config: LlmConfig): Decider {
-  const endpoint = `${config.baseUrl}/chat/completions`;
+  const gateway = asking(config);
 
   return {
     // The gateway included: it is the other half of what was asked, and
@@ -102,9 +123,7 @@ export function llmDecider(config: LlmConfig): Decider {
     name: `llm (${config.model}) via ${config.baseUrl}`,
 
     async move(choice) {
-      return await answer(choice.moves, question(choice), (messages) =>
-        ask(config, endpoint, messages),
-      );
+      return await answer(choice.moves, question(choice), gateway);
     },
   };
 }
@@ -214,7 +233,11 @@ export function question(choice: Choice): string {
  * Every attempt is logged, because a Bot that has gone quiet in front of a
  * watching operator is indistinguishable from a Bot that has hung.
  */
-async function ask(config: LlmConfig, endpoint: string, messages: Message[]): Promise<string> {
+async function ask(
+  config: GatewayConfig,
+  endpoint: string,
+  messages: Message[],
+): Promise<string> {
   let backoff = FIRST_BACKOFF_MS;
 
   for (let attempt = 1; ; attempt += 1) {
@@ -237,7 +260,7 @@ async function ask(config: LlmConfig, endpoint: string, messages: Message[]): Pr
 
 /** One POST, and the message text out of it. */
 async function askOnce(
-  config: LlmConfig,
+  config: GatewayConfig,
   endpoint: string,
   messages: Message[],
 ): Promise<string> {

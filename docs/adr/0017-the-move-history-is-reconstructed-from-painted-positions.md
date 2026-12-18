@@ -1,0 +1,21 @@
+# The move history is reconstructed from painted Positions
+
+The **Bot** rebuilds the **Moves** played so far by keeping a board of its own and replaying, every **Turn**, the one **Move** that carries that board to the **Position** the page has just painted. It is handed to the **Search** so that threefold repetition and the fifty-move rule exist for it, and it is **best-effort**: on any mismatch the history is discarded, the board is reset to what was painted, and the Search runs that Turn with no repetition knowledge at all.
+
+The server already knows every Move — it is the authority on them ([ADR-0002](0002-server-authoritative-chess-rules.md)) and it keeps an append-only log of them ([ADR-0003](0003-append-only-move-log.md)). The Bot rebuilds them anyway because **the UI is the Bot's only interface**, and the UI renders a Position and nothing else: there is no move list on the page, and reading the app's own store is the one thing the Bot may not do. `data-fen` exists precisely so the Bot does not have to infer the Position from the pieces ([ADR-0013](0013-the-bot-predicts-legality-with-its-own-chess-js.md)); nothing equivalent exists for the Moves, and adding one would be the **Bot** causing a UI change, which every Bot spec to date forbids.
+
+A **Search** without a history is correct and slightly worse: it cannot see a repetition it has not been told about, so it may walk into a draw it had no reason to want, or fail to claim one it could. A Search with a *wrong* history is worse than both, because the fifty-move rule and threefold repetition are then computed confidently from it — which is why the reconstruction compares and resets rather than patching up a disagreement.
+
+## Considered Options
+
+- **No history at all.** The Search already has to work without one: an **Assessment** is 200 unrelated **Positions** and has none, which makes the empty case the normal one. Rejected because repetition is cheap to know and expensive to be wrong about in a **Game** on a **Clock** — a winning side that shuffles into a threefold has thrown the Game away, and nothing else in the Bot would notice.
+- **Read the server's move log.** The Moves are in Postgres and behind the API. Rejected outright: it is a second interface, and a Bot that reads one stops being a second **User** driving the real UI, which is the whole premise of `bot/`.
+- **Render a move list for the Bot.** A `data-moves` attribute beside `data-fen`. Rejected because the Bot causes no server, API, schema or UI change, and because it would put the Bot's convenience into the interface every **Player** sees.
+- **Keep the history and repair it on a mismatch.** Search backwards for a pair of Moves that explains a Position two paints away. Rejected as the one thing that must not happen: two Moves apart and "a Position from another Game" are indistinguishable from in here, so a repair is a guess, and a guessed Move in a history the Search trusts is exactly the false knowledge the reset exists to avoid.
+
+## Consequences
+
+- **A desync is normal and not an error path to be made rare.** A missed paint, a reload, a Bot joining a **Game** already in progress and two paints more than one Move apart are all the same case and all take the same branch. The rate is logged, so a reconstruction that is not worth having can be seen to not be worth having.
+- After a desync mid-Game, the history stays unavailable **for the rest of that Game**. `search(position, budget, history)` is handed Moves rather than Positions and checks them by replaying from the start Position, so a history whose first Move is not the Game's first Move cannot be checked by the thing that would use it. A **Game** that begins again is rooted again, so a run of many Games is not degraded by one bad paint in an early one.
+- The en passant field is **not** compared. The server writes it only when an en passant capture is legal and `chess.js` writes it after every double push, so two correct libraries disagree about that field in every Game; comparing it would make a desync out of `1. e4`. The comparison is the piece placement, the side to move and the castling rights.
+- The history is the `search` **Decider**'s and nobody else's. `Choice` does not grow a field for it, and the `llm` and `stockfish` Deciders never see one — a Decider that wanted it would ask for it the same way.

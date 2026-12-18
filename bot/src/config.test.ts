@@ -116,7 +116,50 @@ test("a BOT_PART nobody implements is refused with the ones that are", () => {
 test("a Decider nobody implements is refused with the ones that are", () => {
   assert.throws(
     () => configFrom({ ...MIGRATED, CANDIDATE_BOT_DECIDER: "lmm" }),
-    /CANDIDATE_BOT_DECIDER is not one of llm, stockfish: lmm/,
+    /CANDIDATE_BOT_DECIDER is not one of guided, llm, search, stockfish: lmm/,
+  );
+});
+
+test("the Search Decider reads no keys at all", () => {
+  // Not even a timeout. Its budget is fixed in `decider/searching.ts`, because a
+  // run's strength has to stay reportable as the Decider's name alone.
+  const config = configFrom({
+    ...MIGRATED,
+    CANDIDATE_BOT_DECIDER: "search",
+    // Keys another Decider would need, and this one ignores.
+    CANDIDATE_BOT_DECIDER_SKILL: "nonsense",
+    CANDIDATE_BOT_DECIDER_BASE_URL: "",
+  });
+
+  assert.deepEqual(config.decider, { kind: "search" });
+});
+
+test("the guided Decider reads the LLM's four keys and no new ones", () => {
+  // The whole of its config, and the reason `.env` needs nothing added to run
+  // it: it reaches the same gateway with a different question. No window key,
+  // no candidate count, no node budget.
+  const config = configFrom({
+    ...MIGRATED,
+    CANDIDATE_BOT_DECIDER: "guided",
+    CANDIDATE_BOT_DECIDER_BASE_URL: "http://localhost:4000/v1/",
+    CANDIDATE_BOT_DECIDER_MODEL: "llama3.2-3b",
+  });
+
+  assert.deepEqual(config.decider, {
+    kind: "guided",
+    baseUrl: "http://localhost:4000/v1",
+    model: "llama3.2-3b",
+    key: "",
+    timeoutMs: 20_000,
+  });
+});
+
+test("the guided Decider still needs a gateway to reach", () => {
+  // It asks an LLM, so a missing base URL is the same startup error it is for
+  // `llm` — and not a run that quietly plays the head of every Shortlist.
+  assert.throws(
+    () => configFrom({ ...MIGRATED, CANDIDATE_BOT_DECIDER: "guided" }),
+    /CANDIDATE_BOT_DECIDER_BASE_URL is not set/,
   );
 });
 

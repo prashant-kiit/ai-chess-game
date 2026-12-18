@@ -50,12 +50,24 @@ The **Part** the **Candidate** is measured against: the **Bot** that sends the *
 _Avoid_: Control, reference, opponent bot, old bot, B
 
 **Decider**:
-What a **Bot** consults to choose its **Move** — an LLM reached through a **Gateway**, an **Engine**, or anything later. Exactly one Decider is active for a run, and it is the only thing that chooses: a Decider never defers to another. A Decider chooses among **Moves** a chess library has shown to be legal, and is still never the authority on legality: the server is, and a **Move** the server refuses is excluded and the choice made again.
+What a **Bot** consults to choose its **Move** — an LLM reached through a **Gateway**, an **Engine**, an LLM choosing from a **Search**'s **Shortlist**, or anything later. Exactly one Decider is active for a run, and it is the only thing that chooses: a Decider never defers to another. A Decider chooses among **Moves** a chess library has shown to be legal — or among a **Shortlist** drawn from them — and is still never the authority on legality: the server is, and a **Move** the server refuses is excluded and the choice made again.
 _Avoid_: inference layer, strategy, policy, brain, move selector
 
 **Engine**:
-A **Decider** that is a chess program searching the **Position** for itself. It reaches no **Gateway**, knows no model and asks nothing over a network: it is handed a Position and answers with a **Move** of its own reasoning. How strong it plays is a setting of the run, and being an Engine says nothing about which **Part** consults one.
+A **Decider** that is a chess program searching the **Position** for itself. It reaches no **Gateway**, knows no model and asks nothing over a network: it is handed a Position and answers with a **Move** of its own reasoning, whether it searches the Position itself or plays the head of a **Search**'s **Shortlist**. How strong it plays is a setting of the run, and being an Engine says nothing about which **Part** consults one.
 _Avoid_: AI, bot, computer, opponent, Stockfish — Stockfish is one Engine, not the concept.
+
+**Search**:
+A chess program that searches a **Position** for itself and answers with a **Shortlist**. It is not a **Decider** and never chooses: it says which **Moves** it could not separate, and something else picks one of them. Its strength is its own — it consults no **Gateway**, no model and nothing over a network — and how long it may search is always set by whoever asks, never by the Search.
+_Avoid_: engine, minimax, AI, ranker, evaluator — an **Engine** chooses and a Search does not, and the thing that values a Position is a **Judge**.
+
+**Shortlist**:
+The **Moves** a **Search** could not separate: every legal **Move** it values within a fixed margin of its best, up to a fixed count. Never empty, and in a **Position** with one sound Move it holds exactly that Move. A Shortlist says which Moves are worth choosing between and never which will be played.
+_Avoid_: candidates — **Candidate** is already a **Part**; also top moves, suggestions, options, multipv, principal variations.
+
+**Ratified**:
+What a **Move** is when the LLM would not name a **Shortlisted** Move and the head of the **Shortlist** was played instead. It is not one **Decider** deferring to another — the **Search** has no opinion to defer to, it only cut the list — but it is close enough to it that the rate is reported in every **Assessment** rather than merely logged: a run whose LLM ratified half its Moves is mostly a **Search** playing, whatever its name says.
+_Avoid_: fallback, default, defer, failover — nothing here falls back to a second Decider.
 
 **Gateway**:
 The one address a **Decider** asks when it consults an LLM. It speaks a single HTTP shape and decides for itself which model answers — a service on the same machine or a vendor's API, interchangeably. A **Bot** knows the Gateway's address and a model's name, and never a provider: which one answers cannot change the Bot.

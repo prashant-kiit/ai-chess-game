@@ -48,7 +48,7 @@ async function main(): Promise<void> {
   // LLM with no model named, is the operator's mistake and is cheaper to say
   // now than at the first Move several minutes into a Game.
   const part = partFrom(config);
-  const decider = deciderFrom(config.decider);
+  const decider = deciderFrom(config.decider, "game");
   // Whatever else is worth saying about a Decider is in its own `name`: this
   // line used to append the gateway for every Decider but the one that reached
   // none, which assumed a Decider either looked at nothing or had a gateway, and

@@ -58,17 +58,46 @@ export function partPrefix(part: string): string {
  * for an Engine at an impossible skill, fails at startup rather than at the
  * first Move several minutes later.
  */
+/** What a Decider that reaches an LLM needs, whichever of the two it is.
+ *
+ * Shared because the `guided` Decider reuses the `llm` one's four keys
+ * **unchanged** and adds none: no window key, no candidate-count key, no node
+ * key, so a run's strength stays reportable as the Decider's name alone
+ * ([ADR-0015](../../docs/adr/0015-the-search-shortlists-and-does-not-choose.md)).
+ * One type rather than two identical arms, so the gateway half of `llm.ts` can
+ * be handed either.
+ */
+export type GatewayConfig = {
+  /** An OpenAI-compatible base, ending in `/v1`. The Bot knows no provider. */
+  baseUrl: string;
+  model: string;
+  /** The **gateway's** key, not a provider's — empty for a local gateway,
+   *  and then no `Authorization` header is sent at all. The provider's key
+   *  lives in the gateway's own environment and the Bot never sees it. */
+  key: string;
+  timeoutMs: number;
+};
+
 export type DeciderConfig =
+  | ({ kind: "llm" } & GatewayConfig)
+  | ({
+      /** This repo's own **Search** shortlisting, and an LLM choosing from the
+       *  **Shortlist** — the other half of what `search` is, and the thing the
+       *  feature exists to measure. Same four keys as `llm`, because it reaches
+       *  the same gateway with a different question (`decider/prompt.ts`). */
+      kind: "guided";
+    } & GatewayConfig)
   | {
-      kind: "llm";
-      /** An OpenAI-compatible base, ending in `/v1`. The Bot knows no provider. */
-      baseUrl: string;
-      model: string;
-      /** The **gateway's** key, not a provider's — empty for a local gateway,
-       *  and then no `Authorization` header is sent at all. The provider's key
-       *  lives in the gateway's own environment and the Bot never sees it. */
-      key: string;
-      timeoutMs: number;
+      /** This repo's own **Search**, playing the head of its **Shortlist**.
+       *
+       * **No keys at all.** Its budget is fixed in `decider/searching.ts` — 2M
+       * nodes on the bench, a thirtieth of the **Clock** in a **Game** — and its
+       * strength is not a dial, the same stance `stockfish`'s `DEPTH` and the
+       * Judge's take. A window key or a node key would make a run's strength
+       * unreportable as the Decider's name alone
+       * ([ADR-0015](../../docs/adr/0015-the-search-shortlists-and-does-not-choose.md)).
+       */
+      kind: "search";
     }
   | {
       kind: "stockfish";
@@ -192,7 +221,16 @@ function readDecider(env: Env, part: string): DeciderConfig {
   // Each arm reads its own keys and no others. An Engine reaches no gateway, so
   // demanding a gateway address for it would make every existing `.env` invalid
   // for nothing.
-  if (kind === "llm") {
+  if (kind === "search") {
+    // Nothing to read. Not even a timeout: the Search stops itself at its
+    // budget, and the only deadline in `decider/searching.ts` is the one that says
+    // the worker thread is wedged.
+    return { kind };
+  }
+
+  // Both LLM Deciders, one block: `guided` reuses these four keys unchanged, so
+  // a `.env` that could run `llm` can run `guided` with one word changed.
+  if (kind === "llm" || kind === "guided") {
     return {
       kind,
       baseUrl: trimSlash(ownRequired(env, part, "DECIDER_BASE_URL")),

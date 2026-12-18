@@ -3,8 +3,9 @@
 A **Bot** that plays as a second **User** by driving the real UI in a headful
 browser. It logs in, plays legal **Moves** on its **Turn**, and goes back to
 watching when the **Game** is **Finished**. How it chooses a **Move** is its
-**Decider**, and there are two: an **Engine** — Stockfish — by default, or an
-LLM — see *Deciders* below.
+**Decider**, and there are four: an **Engine** — Stockfish — by default, this
+repo's own **Search** (`search/`), an LLM, or that Search shortlisting with an
+LLM choosing from the **Shortlist** — see *Deciders* below.
 
 How a **Game** begins is its **Part**, and there are two. The **Candidate**
 waits for an **Invite** and always **Accepts** — which is what every Bot did
@@ -71,10 +72,12 @@ end of the root `Makefile`:
 | `make ollama-check` | says whether Ollama is serving the model the **Gateway** will ask for |
 | `make bot-login-llm` | `bot-login` with the LLM **Decider** instead of what `.env` says |
 | `make bot-login-stockfish` | `bot-login` with the Stockfish **Decider** instead of what `.env` says |
+| `make bot-login-search` | `bot-login` with this repo's own **Search** instead of what `.env` says |
+| `make bot-login-guided` | `bot-login` with the **Search** shortlisting and an LLM choosing |
 
-`PART=` goes on the seven targets that are about *a* Bot — `bot-login`,
+`PART=` goes on the nine targets that are about *a* Bot — `bot-login`,
 `bot-logout`, `bot-resume`, `bot-login-llm`, `bot-login-stockfish`,
-`ollama-check` and `vllm-check` —
+`bot-login-search`, `bot-login-guided`, `ollama-check` and `vllm-check` —
 and defaults to `candidate`: `make bot-logout PART=baseline` signals the
 Baseline's pidfile, `make ollama-check PART=baseline` greps the Baseline's model
 out of `.env`. `seed-bot` takes none because it seeds both, and `gateway-up`
@@ -131,10 +134,10 @@ The block is in two halves. The keys that **are** the Part carry a Part prefix �
 | Key | |
 | --- | --- |
 | `<PART>_BOT_USERNAME`, `<PART>_BOT_PASSWORD` | no defaults; the Bot refuses to start without them |
-| `<PART>_BOT_DECIDER` | `llm` or `stockfish`, default `stockfish`, **per Part**: the Baseline may be `stockfish` while the Candidate is `llm`. Any Part may consult any Decider |
-| `<PART>_BOT_DECIDER_BASE_URL`, `_MODEL`, `_KEY` | that Part's gateway; required when its Decider is `llm`, unread otherwise |
+| `<PART>_BOT_DECIDER` | `llm`, `search`, `guided` or `stockfish`, default `stockfish`, **per Part**: the Baseline may be `stockfish` while the Candidate is `search`. Any Part may consult any Decider |
+| `<PART>_BOT_DECIDER_BASE_URL`, `_MODEL`, `_KEY` | that Part's gateway; required when its Decider is `llm` or `guided`, unread otherwise |
 | `<PART>_BOT_DECIDER_SKILL` | Stockfish's `Skill Level`, `0`-`20`, default `0`; refused outside that range |
-| `<PART>_BOT_DECIDER_TIMEOUT_MS` | how long that Part's Decider gets to answer: `20000` for `llm`, `10000` for `stockfish` |
+| `<PART>_BOT_DECIDER_TIMEOUT_MS` | how long that Part's Decider gets to answer: `20000` for `llm` and `guided`, `10000` for `stockfish`, unread for `search` |
 
 Four keys stay **unprefixed and shared**, because they describe the machine and
 the person watching it rather than a Part: `BOT_APP_URL`, `BOT_HEADFUL`,
@@ -184,7 +187,9 @@ Part, so a Bot-vs-Bot Game need not be a mirror match:
 | `<PART>_BOT_DECIDER` | Chooses by |
 | --- | --- |
 | `stockfish` (default) | an **Engine**: Stockfish, searching the **Position** itself |
+| `search` | this repo's own **Search** (`search/`), playing the head of its **Shortlist** |
 | `llm` | asking an LLM through a gateway, once, with every legal **Move** in front of it |
+| `guided` | the same **Search** shortlisting, and an LLM choosing from the **Shortlist** |
 
 There is **no fallback**, and no **Decider** defers to another. With `llm`
 selected, a gateway that is down means the Bot waits and keeps asking that same
@@ -209,6 +214,10 @@ from `data-fen` on the board, which the app renders for the Bot and nobody else.
 The **Moves** played so far are the one thing still unknown — nothing renders a
 move list, and reading the app's store is the one thing the Bot may not do — so
 the prompt says so rather than letting the model assume it can count repetition.
+`Choice` does not carry them either: the `search` **Decider** reconstructs them
+for itself from the Positions the page paints, because it is the only one that
+wants them
+([ADR-0017](../docs/adr/0017-the-move-history-is-reconstructed-from-painted-positions.md)).
 
 ```sh
 ollama serve &                 # once; brew install ollama if you have none
@@ -255,6 +264,101 @@ Two things that read as bugs in a **Game** log and are not:
 `SKILL` is the only strength dial and defaults to `0`, its floor. Even there it
 beats a 3B model convincingly, and a **Baseline** that wins every Game in fifteen
 **Moves** measures a **Candidate** as precisely as a wall does.
+
+### The Search
+
+```sh
+make bot-login-search PART=candidate
+```
+
+This repo's own chess program: `search/`, a top-level package with a board and a
+move generator of its own, verified against published perft counts
+([ADR-0016](../docs/adr/0016-own-move-generation-not-chess-js.md)). It reaches
+no **Gateway**, knows no model, and uses no Stockfish, no neural network, no
+opening book and no tablebase — everything it plays comes out of an alpha-beta
+search with quiescence, material and piece-square evaluation, and the move
+ordering in `search/src/ordering.ts`.
+
+A **Search** answers with a **Shortlist** and never with a **Move**: the Moves
+it could not separate, within 50 centipawns of its best, at most five, ordered
+best first ([ADR-0015](../docs/adr/0015-the-search-shortlists-and-does-not-choose.md)).
+This Decider plays the head of it. The one exception is a head the *server* has
+already refused this **Turn** — the Search is never told about a refusal, so it
+would answer the same **Move** for ever; the Decider walks on to the next
+Shortlisted Move instead, and a Shortlist with nothing offered left in it is an
+`Unusable` answer.
+
+Three things to know from a log line:
+
+- **It takes no keys.** Not a depth, not a node count, not a window: its budget
+  is fixed in `src/decider/searching.ts`, for the reason `SKILL` is the only dial
+  Stockfish gets.
+- **It reads the Clocks**, unlike `stockfish`. A **Game** gets a thirtieth of
+  what is left, capped at ten seconds a **Turn**; an **Assessment** gets
+  2,000,000 nodes instead, because a wall-clock budget would make `acpl` depend
+  on what else the laptop was doing. The name in the log says which was in
+  force: `search (clock-derived)` or `search (2M nodes)`.
+- **It runs on a worker thread.** A ten-second synchronous search would block
+  the loop that is watching the board, the socket and the **Game** finishing.
+
+It also keeps a **move history** of its own, reconstructed from the Positions
+the page paints, so that threefold repetition and the fifty-move rule exist for
+it ([ADR-0017](../docs/adr/0017-the-move-history-is-reconstructed-from-painted-positions.md)).
+It is best-effort and says so: on any mismatch it is discarded, the board is
+reset to what was painted, and the line `move history reset at <fen>` is logged
+with the rate so far. A Bot joining a **Game** in progress, a reload and a
+missed paint are all the same case — the Search then runs with no repetition
+knowledge rather than with false knowledge.
+
+### The guided Decider
+
+```sh
+make gateway-up
+make bot-login-guided PART=candidate
+```
+
+The other half of the Search, and the question this whole feature exists to
+answer: **given the few Moves the Search could not separate, does an LLM
+choosing between them do better than playing the head?**
+([ADR-0015](../docs/adr/0015-the-search-shortlists-and-does-not-choose.md)). It
+is the same `search/` package, the same **Shortlist** and the same budget rule as
+`search` above, and it differs in one thing: it asks.
+
+It takes **no new keys**. The four `<PART>_BOT_DECIDER_*` gateway keys are the
+`llm` Decider's, read unchanged, so a `.env` that can run `llm` can run `guided`
+with one word changed — and a run's strength stays reportable as the Decider's
+name alone, which is why there is no window key, no candidate count and no node
+budget.
+
+What the LLM is shown is in `src/decider/prompt.ts`, and what it is **not** shown
+is the point:
+
+- **Each Shortlisted Move, with six plies of its line in SAN**, and
+  `describePieces` of the Position the line ends in — so it reads where the
+  pieces ended up instead of replaying six plies in its head.
+- **Not the score.** It is in the type and omitted from the prompt in exactly one
+  place, which `prompt.test.ts` holds. Showing it would make the LLM an expensive
+  `argmax`, since the Shortlist is already ordered best first; hiding the lines
+  instead would make it guess.
+- **Not the legal-move list, and not the opponent's replies.** The Shortlist has
+  replaced the first as the thing being chosen from, and the second was a one-ply
+  stand-in for exactly the lookahead the Search now does properly. `llm.ts`'s own
+  question is unchanged — the `llm` Decider still asks what it always asked.
+
+Two more things to know from a log line:
+
+- **The LLM's call comes out of the Search's budget.** A ten-second **Turn** is
+  ten seconds of searching *and* asking, not ten of each, so in a **Game** the
+  Search gets half the Turn's allowance and the ask gets the rest. An
+  **Assessment** has no **Clock**: the Search gets its 2,000,000 nodes and the
+  ask is measured rather than capped.
+- **Ratification.** When the corrections in `llm.ts` are spent and the LLM has
+  still not named a Shortlisted Move, the head is played, the line
+  `ratifying the head` is logged, and the Move is counted as **ratified** in every
+  **Assessment**. It does not throw: there is a perfectly good Move in hand, and
+  handing the Turn back would throw the whole search away. A gateway that is
+  *down* is a different thing and still stalls the Turn — quietly ratifying a 500
+  would turn a broken gateway into a `search` run nobody asked for.
 
 ### The model
 
@@ -325,7 +429,9 @@ it assesses precisely the Decider that `make bot-login PART=...` would play with
 calls, and an Assessment has no **Part** in the glossary's sense.
 
 Two files land in `eval/results/<stamp>-<decider>/`: `rows.jsonl`, one line per
-Position as it goes, and `summary.md`, the provenance block and the six metrics.
+Position as it goes, and `summary.md`, the provenance block and the six metrics —
+plus, for a Decider that chose from a **Shortlist**, the four columns and the
+section below.
 
 **`main` is the Suite that ships**: 200 Positions, exactly half with each
 **Colour** to move, sampled one per game from 1822 over-the-board classical games
@@ -350,6 +456,38 @@ verbatim and tells the model to answer quickly when its own is low, so a full
 30-minute Clock on a Position at move 40 is a lie the model can read and a low
 one makes it answer fast and badly. The Stockfish Decider cannot see it at all,
 so this distorts exactly one of the two.
+
+### What it records about a Shortlist
+
+An Assessment of `search` or `guided` writes **four more columns** per row and
+**one more section** in the summary. Every other Decider's rows are byte-identical
+to what they were — the columns are absent, not null — so an `llm` Assessment
+from before this existed still compares.
+
+| Column | What it is |
+| --- | --- |
+| `shortlist` | the **Shortlist** it chose from: the **Moves** in order, best first, with what the **Search** valued each at |
+| `chose` | which of them it played, as an index; `0` is the head |
+| `ratified` | whether the LLM failed to name a Shortlisted Move and the head was played |
+| `headCost` | what the head *would have* Cost, searched only on the Positions where the LLM played something else |
+
+The summary then reports the ratification rate, the disagreement rate, and
+`acpl` **over the Positions where the LLM overrode the head** beside what the
+head would have Cost on those same Positions:
+
+> The LLM overrode the Search on 34 of 200 positions, costing 41.0 acpl against
+> the head's 28.0 on the same positions — 13.0 cp worse than the head on the
+> positions it disagreed about.
+
+That last pair is the verdict the feature was built to produce, and nothing else
+in this harness can produce it: the head was not played, so no other row and no
+other search can say what it would have Cost. It is the one reason the bench
+asks the **Judge** twice on some Positions.
+
+The two rates are over the Positions the LLM was **asked** about — the ones whose
+Shortlist held more than one Move. A Position with one sound Move is played
+unasked, and counting it as one the LLM answered would flatter a Decider whose
+LLM never answers.
 
 ### Assessing the Engine is the harness's own check
 

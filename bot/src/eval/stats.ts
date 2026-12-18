@@ -68,6 +68,42 @@ export type Metrics = {
    *  Positions have several near-equal best Moves, so a Decider can post a Cost
    *  of zero while matching nothing. */
   top1: number | null;
+  /** What happened at the **Shortlist**, or `null` for an Assessment that has
+   *  none — which is every `llm` and `stockfish` one. */
+  shortlists: ShortlistFigures | null;
+};
+
+/** The verdict on the LLM, for an Assessment of a Decider that chose from a
+ *  **Shortlist**. Counts and rates *about* Shortlists, which is why it is not
+ *  called `Shortlists`.
+ *
+ * `acpl` says how well the Decider chose; these say whether the LLM was the
+ *  reason. Nothing else in the harness can produce the last two
+ * (`.scratch/search-decider/spec.md#what-is-measured`).
+ */
+export type ShortlistFigures = {
+  /** Positions that had a Shortlist at all. */
+  positions: number;
+  /** Positions where there was more than one Shortlisted **Move**, which are the
+   *  Positions the LLM was asked about. **The denominator of the two rates
+   *  below**: a Position with one sound Move is not asked about at all, and
+   *  counting it as a Position the LLM answered would flatter a Decider whose
+   *  LLM never answers. */
+  asked: number;
+  /** Share of the asked Positions where the LLM did not name a Shortlisted Move
+   *  and the head was played. */
+  ratificationRate: number | null;
+  /** Share of the asked Positions where it chose something other than the head.
+   *  A ratification plays the head, so it is never a disagreement. */
+  disagreementRate: number | null;
+  /** How many Positions it overrode the head on, with a Cost for both. */
+  overrode: number;
+  /** `acpl` over those Positions only. */
+  overrodeAcpl: number | null;
+  /** What the head would have Cost on those same Positions. **The two side by
+   *  side are the answer to the question the feature was built to ask**, and the
+   *  answer may be that the LLM makes it worse. */
+  headAcpl: number | null;
 };
 
 /** The six metrics over one Assessment's rows. */
@@ -86,7 +122,57 @@ export function metricsOf(rows: readonly Row[]): Metrics {
     transientRate: shareOf(rows.filter((row) => row.failure === "transient").length, rows.length),
     medianLatencyMs: medianOf(answered.map((row) => row.latencyMs)),
     top1: shareOf(answered.filter((row) => row.chosen === row.best).length, answered.length),
+    shortlists: shortlistsOf(rows),
   };
+}
+
+/** The Shortlist figures, or `null` when no row had a Shortlist.
+ *
+ * `null` and not a record of zeroes: an `llm` Assessment's summary must not grow
+ * a section of dashes about a thing that Decider does not do.
+ */
+function shortlistsOf(rows: readonly Row[]): ShortlistFigures | null {
+  const shortlisted = rows.filter(hasShortlist);
+  if (shortlisted.length === 0) return null;
+
+  // Asked only where there was something to choose between. A Position whose
+  // Shortlist held one Move was played unasked (`decider/guided.ts`).
+  const asked = shortlisted.filter((row) => row.shortlist.length > 1);
+  // An override is a Position where the LLM answered, and answered something
+  // other than the head. `ratified` is tested rather than inferred from the
+  // index: a ratification plays the head and so indexes `0`, but an invariant
+  // this number depends on is better enforced than asserted — that is exactly
+  // how the index bug `shortlisting.test.ts` now holds got as far as it did.
+  const overrode = asked.filter(
+    (row) => row.chose > 0 && !row.ratified && row.failure === null,
+  );
+
+  return {
+    positions: shortlisted.length,
+    asked: asked.length,
+    ratificationRate: shareOf(asked.filter((row) => row.ratified).length, asked.length),
+    disagreementRate: shareOf(overrode.length, asked.length),
+    overrode: overrode.length,
+    overrodeAcpl: meanOf(overrode.map((row) => row.cost).filter(isNumber)),
+    // Over the same Positions, which is the whole point of the pair. A row that
+    // overrode the head and has no `headCost` would quietly shrink this
+    // denominator, so it is counted in `overrode` and left out of the mean —
+    // visible as the two means being over different counts rather than as a
+    // number that silently moved.
+    headAcpl: meanOf(overrode.map((row) => row.headCost).filter(isNumber)),
+  };
+}
+
+/** A row with the three Shortlist columns filled. Narrows, so nothing below
+ *  needs an assertion. */
+function hasShortlist(
+  row: Row,
+): row is Row & { shortlist: NonNullable<Row["shortlist"]>; chose: number; ratified: boolean } {
+  return row.shortlist !== undefined && row.chose !== undefined && row.ratified !== undefined;
+}
+
+function isNumber(value: number | null | undefined): value is number {
+  return typeof value === "number";
 }
 
 /** A bootstrap 95% interval for the mean, or `null` for a sample too small to

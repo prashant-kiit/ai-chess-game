@@ -1,8 +1,8 @@
 /** Which Deciders there are, and how one is chosen.
  *
- * Two lists rather than one dynamic import: there are two of these and the
- * list is worth being able to read. A third — another model, a search, an RL
- * policy — is one file beside this one and two lines in here.
+ * Two lists rather than one dynamic import: there are a handful of these and
+ * the list is worth being able to read. A further one — another model, another
+ * search, an RL policy — is one file beside this one and two lines in here.
  *
  * `KINDS` exists so the names and the config union cannot drift: it is a record
  * over `DeciderConfig["kind"]`, so a third arm that nobody added a name for,
@@ -18,13 +18,17 @@
  */
 
 import type { DeciderConfig } from "../config.ts";
+import { guidedDecider } from "./guided.ts";
 import { llmDecider } from "./llm.ts";
+import { searchDecider } from "./search.ts";
 import { stockfishDecider } from "./stockfish.ts";
-import type { Decider } from "./types.ts";
+import type { Decider, Setting } from "./types.ts";
 
 /** Every way of choosing, by the name `<PART>_BOT_DECIDER` takes. */
 const KINDS: Record<DeciderConfig["kind"], true> = {
+  guided: true,
   llm: true,
+  search: true,
   stockfish: true,
 };
 
@@ -41,14 +45,23 @@ export function isDeciderKind(name: string): name is DeciderConfig["kind"] {
 
 /** Build the configured Decider. Exhaustive over the union, so there is no
  *  unknown-name branch to write: `config.ts` has already turned a name that is
- *  not one of these into a startup error naming the ones that are. */
-export function deciderFrom(decider: DeciderConfig): Decider {
+ *  not one of these into a startup error naming the ones that are.
+ *
+ * `setting` has no default, so every call site says whether it is a **Game** or
+ * an **Assessment**. One Decider's budget depends on it
+ * ([ADR-0018](../../docs/adr/0018-nodes-on-the-bench-wall-clock-in-a-game.md)),
+ * and a default would make a future call site quietly a Game. */
+export function deciderFrom(decider: DeciderConfig, setting: Setting): Decider {
   switch (decider.kind) {
+    case "guided":
+      return guidedDecider(decider, setting);
     case "llm":
       return llmDecider(decider);
+    case "search":
+      return searchDecider(setting);
     case "stockfish":
       return stockfishDecider(decider);
   }
 }
 
-export type { Choice, Decider } from "./types.ts";
+export type { Choice, Decider, Setting } from "./types.ts";

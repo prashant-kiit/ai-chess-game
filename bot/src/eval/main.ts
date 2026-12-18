@@ -58,7 +58,10 @@ async function main(): Promise<void> {
   setPart(`assess:${part}`);
 
   const config = readDeciderFor(part);
-  const decider = deciderFrom(config);
+  // **An Assessment, which is what sets the `search` Decider's budget**: a
+  // fixed node count rather than a share of a **Clock** that is fabricated here
+  // anyway (`assess.ts` — `CLOCK`).
+  const decider = deciderFrom(config, "assessment");
   const suite = loadSuite(join(SUITES, `${name}.json`), name);
   log(`suite ${name} (${suite.positions.length} positions), decider ${decider.name}`);
 

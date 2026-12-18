@@ -79,7 +79,7 @@ nuke: ## Stop everything and DELETE the database volume
 # bot-login and bot-resume run on the host, not in a container — a headful
 # browser needs a display. Only seed-bot goes through the backend container.
 
-.PHONY: seed-bot bot-modules bot-deps bot-login bot-logout bot-resume gateway-up gateway-down bot-login-llm bot-login-stockfish ollama-check assess assess-compare
+.PHONY: seed-bot bot-modules bot-deps bot-login bot-logout bot-resume gateway-up gateway-down bot-login-llm bot-login-stockfish bot-login-search bot-login-guided ollama-check assess assess-compare
 
 BOT_DIR := bot
 
@@ -110,8 +110,12 @@ seed-bot: ## Create both Bots' users from the BOT_* block of .env
 # Split in two because `make assess` opens no browser: a bench that downloaded
 # Chromium on a fresh clone would be downloading it for something that never
 # starts one.
+# Also keyed on `node_modules/search`, the path dependency on this repo's own
+# Search package: a tree that was installed before `search/` existed has a
+# `node_modules` and no symlink, and the symptom is "Cannot find package
+# 'search'" at the first Move rather than at install time.
 bot-modules:
-	@test -d $(BOT_DIR)/node_modules || (cd $(BOT_DIR) && npm install)
+	@test -d $(BOT_DIR)/node_modules -a -e $(BOT_DIR)/node_modules/search || (cd $(BOT_DIR) && npm install)
 
 bot-deps: bot-modules
 	@cd $(BOT_DIR) && npx playwright install chromium
@@ -178,6 +182,20 @@ bot-login-llm: bot-deps ## Run the Bot with the LLM Decider instead of what .env
 # names `cd bot && npm install`.
 bot-login-stockfish: bot-deps ## Run the Bot with the Stockfish Decider instead of what .env says
 	cd $(BOT_DIR) && BOT_PART=$(PART) $(PART_UPPER)_BOT_DECIDER=stockfish npm start
+
+# Nothing to start, nothing to pull and no keys to read: the Search is this
+# repo's own package (`search/`), wired in by path, and its budget is fixed in
+# `bot/src/decider/searching.ts` rather than in `.env`. `bot-modules` is what
+# symlinks it, so a fresh clone needs the same `npm install` as the rest.
+bot-login-search: bot-deps ## Run the Bot with this repo's own Search instead of what .env says
+	cd $(BOT_DIR) && BOT_PART=$(PART) $(PART_UPPER)_BOT_DECIDER=search npm start
+
+# The Search shortlisting and an LLM choosing from the Shortlist, which is both
+# halves at once: it needs the `search/` package *and* the gateway, so it is the
+# one login target where `make gateway-up` is a prerequisite you have to have run
+# — not started here, for the reason `bot-login-llm` does not start it either.
+bot-login-guided: bot-deps ## Run the Bot with the Search shortlisting and an LLM choosing
+	cd $(BOT_DIR) && BOT_PART=$(PART) $(PART_UPPER)_BOT_DECIDER=guided npm start
 
 # Needs no `docker compose up`, no seeded Users and no Gateway unless the
 # Decider being assessed is the `llm` one: the bench opens no browser, logs

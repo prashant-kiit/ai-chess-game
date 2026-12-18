@@ -10,7 +10,7 @@
  * hash is the thing that makes it true.
  */
 
-import { BLUNDER_CP, type Metrics } from "./stats.ts";
+import { BLUNDER_CP, type Metrics, type ShortlistFigures } from "./stats.ts";
 
 /** Everything an Assessment was, as opposed to what it measured. */
 export type Provenance = {
@@ -95,6 +95,7 @@ export function summaryOf(provenance: Provenance, metrics: Metrics): string {
     "matching nothing, and reading the match rate as the headline would call that",
     "Decider worse than it is.",
     "",
+    ...shortlistSection(metrics.shortlists),
     "## Reading this against another Assessment",
     "",
     "**Cost is heavy-tailed** — a handful of blunders dominate the mean — so two",
@@ -118,6 +119,78 @@ export function summaryOf(provenance: Provenance, metrics: Metrics): string {
   ].join("\n");
 }
 
+/** The section an Assessment of a **Shortlist**-backed **Decider** adds, and
+ *  nothing at all for one without.
+ *
+ * It ends in a sentence and not a table, because the last two numbers only mean
+ * anything as a pair: `acpl` over the Positions where the LLM overrode the head,
+ * beside what the head would have Cost on those same Positions. **That is the
+ * verdict on the LLM and nothing else in this harness can produce it**, so it is
+ * stated plainly — including when it says the LLM makes the Decider worse.
+ */
+function shortlistSection(figures: ShortlistFigures | null): string[] {
+  if (figures === null) return [];
+
+  return [
+    "## The Shortlist",
+    "",
+    ...table([
+      ["positions with a shortlist", String(figures.positions)],
+      ["positions the LLM was asked about", String(figures.asked)],
+      ["ratification rate", percent(figures.ratificationRate)],
+      ["disagreement rate", percent(figures.disagreementRate)],
+      ["positions it overrode the head on", String(figures.overrode)],
+      ["`acpl` over those positions", centipawns(figures.overrodeAcpl)],
+      ["`acpl` the head would have scored there", centipawns(figures.headAcpl)],
+    ]),
+    "",
+    verdict(figures),
+    "",
+    "**A ratification is the LLM not answering**, after the corrections in",
+    "`llm.ts` are spent: the head is played, the Move counts, and the rate is",
+    "reported rather than hidden. An Assessment in which the LLM failed to answer",
+    "half the time reads as the failure it is. The two rates are over the",
+    "positions the LLM was **asked** about, which are the ones whose Shortlist",
+    "held more than one **Move** — a position with one sound Move is played",
+    "unasked and is not a position the LLM answered.",
+    "",
+  ];
+}
+
+/** The one sentence the feature was built to produce. */
+function verdict(figures: ShortlistFigures): string {
+  if (figures.overrode === 0) {
+    return (
+      `The LLM never overrode the head: on all ${figures.asked} positions it was asked ` +
+      "about it either chose the head or did not answer, so this Assessment says nothing " +
+      "about the LLM's chess and everything about its agreement."
+    );
+  }
+
+  const mine = figures.overrodeAcpl;
+  const head = figures.headAcpl;
+  if (mine === null || head === null) {
+    return (
+      `The LLM overrode the head on ${figures.overrode} of ${figures.positions} positions, ` +
+      "and what those cost could not be computed."
+    );
+  }
+
+  const difference = mine - head;
+  const reading =
+    difference > 0
+      ? `${difference.toFixed(1)} cp worse than the head on the positions it disagreed about`
+      : difference < 0
+        ? `${(-difference).toFixed(1)} cp better than the head on the positions it disagreed about`
+        : "exactly as good as the head on the positions it disagreed about";
+
+  return (
+    `The LLM overrode the Search on ${figures.overrode} of ${figures.positions} positions, ` +
+    `costing ${mine.toFixed(1)} acpl against the head's ${head.toFixed(1)} on the same ` +
+    `positions — ${reading}.`
+  );
+}
+
 function table(rows: readonly (readonly [string, string])[]): string[] {
   return ["| | |", "| --- | --- |", ...rows.map(([key, value]) => `| ${key} | ${value} |`)];
 }
@@ -126,7 +199,10 @@ function centipawns(value: number | null): string {
   return value === null ? "—" : `${value.toFixed(1)} cp`;
 }
 
-function percent(share: number | null): string {
+/** A share as a percentage, or a dash for one over nothing. Exported because
+ *  `compare.ts` logs the same rates and two copies of this would be two
+ *  roundings the day somebody changed one of them. */
+export function percent(share: number | null): string {
   return share === null ? "—" : `${(share * 100).toFixed(1)}%`;
 }
 

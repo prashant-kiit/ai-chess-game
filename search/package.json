@@ -1,0 +1,21 @@
+{
+  "name": "search",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "This repo's own chess search: a board, a move generator verified by perft, and an alpha-beta Search that answers a Position with a Shortlist. No Decider, no browser, no network.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "tsx --test src/*.test.ts",
+    "perft": "tsx src/perft-deep.ts",
+    "bench": "tsx src/bench.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^22.19.0",
+    "tsx": "^4.21.0",
+    "typescript": "~5.9.3"
+  }
+}
