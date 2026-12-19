@@ -48,9 +48,11 @@ export function isDeciderKind(name: string): name is DeciderConfig["kind"] {
  *  not one of these into a startup error naming the ones that are.
  *
  * `setting` has no default, so every call site says whether it is a **Game** or
- * an **Assessment**. One Decider's budget depends on it
- * ([ADR-0018](../../docs/adr/0018-nodes-on-the-bench-wall-clock-in-a-game.md)),
- * and a default would make a future call site quietly a Game. */
+ * an **Assessment**. One Decider's **move history** depends on it — an Assessment
+ * replays none, because its **Positions** are unrelated — while its budget no
+ * longer does
+ * ([ADR-0019](../../docs/adr/0019-the-search-spends-nodes-and-never-the-clock.md)).
+ * A default would make a future call site quietly a Game. */
 export function deciderFrom(decider: DeciderConfig, setting: Setting): Decider {
   switch (decider.kind) {
     case "guided":

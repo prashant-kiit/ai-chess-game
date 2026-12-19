@@ -28,8 +28,6 @@ export type Provenance = {
   skill: number | null;
   /** The **Judge**: its engine build, depth and skill, all fixed in code. */
   judge: string;
-  /** The fabricated **Clock** both sides were shown. */
-  clock: string;
   /** The repo's git SHA, or a note saying it could not be read. */
   sha: string;
   /** Which `chess.js` generated the **Moves** the Decider chose from. */
@@ -65,7 +63,6 @@ export function summaryOf(provenance: Provenance, metrics: Metrics): string {
       ["model", provenance.model ?? "—"],
       ["skill", provenance.skill === null ? "—" : String(provenance.skill)],
       ["judge", provenance.judge],
-      ["fabricated clock", `${provenance.clock} both sides`],
       ["config block", `PART=${provenance.part}`],
       ["repo", `\`${provenance.sha}\``],
       ["chess.js", provenance.chessJs],
@@ -110,11 +107,6 @@ export function summaryOf(provenance: Provenance, metrics: Metrics): string {
     "thing to do with this harness is run `make assess` twice on an unchanged",
     "Decider and look at the two numbers. If that wobble swamps the interval, the",
     "answer is a larger Suite, not repeats of a small one.",
-    "",
-    "**The Clock above is fabricated and is a known distortion.** `llm.ts` puts",
-    "both Clocks into the prompt verbatim and tells the model to answer quickly",
-    "when its own is low, so a fixed Clock on a Position at move 40 is something",
-    "the model can read and the **Engine** cannot see at all.",
     "",
   ].join("\n");
 }

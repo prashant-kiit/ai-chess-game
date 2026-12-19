@@ -10,12 +10,6 @@
  * `Engine`, which a **Judge** shares and which knows nothing about **Games**
  * (`.scratch/eval-harness/spec.md#the-plumbing-is-lifted`).
  *
- * **The Clocks are ignored.** `choice.clocks` is right there and this asks for a
- * fixed depth, never `go wtime … btime …`. A **Baseline** is a reference, and a
- * reference that searches by wall-clock plays a different Move on a loaded
- * laptop than on an idle one — same Position, different answer, for reasons that
- * have nothing to do with chess.
- *
  * **It is not reproducible, and that is `Skill Level` working as designed.** The
  * setting weakens the engine by picking at random among near-best moves, so the
  * same Position does not give the same Move twice: asked from the start Position
@@ -45,6 +39,11 @@ import { bestmoveFrom } from "./uci.ts";
  * "skill 7 at depth 4" is not a number anybody can compare to anything
  * (`.scratch/stockfish-decider/spec.md#how-strong-it-plays`). Eight is some tens
  * of milliseconds on the lite build and far past what skill 0 can exploit.
+ *
+ * A depth and never `go wtime … btime …`: a **Baseline** that searched by
+ * wall-clock would play a different Move on a loaded laptop than on an idle one
+ * — same Position, different answer, for reasons that have nothing to do with
+ * chess.
  */
 const DEPTH = 8;
 

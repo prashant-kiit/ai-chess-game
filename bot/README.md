@@ -208,8 +208,9 @@ a **Move** it refuses is excluded for that **Position** and the Decider asked
 again.
 
 What a **Decider** is shown is a `Choice`: the whole **Position** as FEN, which
-**Colour** it is, both **Clocks** as the header renders them, every legal
-**Move**, and every **Move** the **Opponent** could reply with. The FEN comes
+**Colour** it is, every legal **Move**, and every **Move** the **Opponent** could
+reply with. **No Clock**: nothing a Decider sees says what is left on one
+([ADR-0019](../docs/adr/0019-the-search-spends-nodes-and-never-the-clock.md)). The FEN comes
 from `data-fen` on the board, which the app renders for the Bot and nobody else.
 The **Moves** played so far are the one thing still unknown — nothing renders a
 move list, and reading the app's store is the one thing the Bot may not do — so
@@ -250,12 +251,8 @@ Bot-vs-Bot **Game** with no gateway and no model at all: Stockfish 0 against
 Stockfish 0, a mirror match that proves the harness rather than the chess. The
 **Candidate** is what you then point at a gateway.
 
-Two things that read as bugs in a **Game** log and are not:
+One thing that reads as a bug in a **Game** log and is not:
 
-- **It ignores both Clocks.** It searches to a depth fixed in
-  `src/decider/stockfish.ts` and never `go wtime … btime …`. A reference that
-  searched by wall-clock would play a different **Move** on a loaded laptop than
-  on an idle one, for reasons that have nothing to do with chess.
 - **It is not reproducible.** `Skill Level` weakens the engine by picking at
   random among near-best moves, so the same **Position** does not give the same
   **Move** twice. At skill 0 from the start Position the search reported
@@ -293,13 +290,17 @@ Three things to know from a log line:
 - **It takes no keys.** Not a depth, not a node count, not a window: its budget
   is fixed in `src/decider/searching.ts`, for the reason `SKILL` is the only dial
   Stockfish gets.
-- **It reads the Clocks**, unlike `stockfish`. A **Game** gets a thirtieth of
-  what is left, capped at ten seconds a **Turn**; an **Assessment** gets
-  2,000,000 nodes instead, because a wall-clock budget would make `acpl` depend
-  on what else the laptop was doing. The name in the log says which was in
-  force: `search (clock-derived)` or `search (2M nodes)`.
-- **It runs on a worker thread.** A ten-second synchronous search would block
-  the loop that is watching the board, the socket and the **Game** finishing.
+- **It reads no Clock.** 2,000,000 nodes a **Position**, in a **Game** and in an
+  **Assessment** alike, because a budget that varied would make `acpl` depend on
+  what else the laptop was doing — and a Game wants that comparability for the
+  same reason the bench does
+  ([ADR-0019](../docs/adr/0019-the-search-spends-nodes-and-never-the-clock.md)).
+  The log says it: `search (2M nodes)`, always. A **Bot** nearly out of time
+  searches no faster and may lose on **Timeout**, which is accepted and not
+  guarded.
+- **It runs on a worker thread.** A synchronous search of a second or two would
+  block the loop that is watching the board, the socket and the **Game**
+  finishing.
 
 It also keeps a **move history** of its own, reconstructed from the Positions
 the page paints, so that threefold repetition and the fifty-move rule exist for
@@ -347,11 +348,11 @@ is the point:
 
 Two more things to know from a log line:
 
-- **The LLM's call comes out of the Search's budget.** A ten-second **Turn** is
-  ten seconds of searching *and* asking, not ten of each, so in a **Game** the
-  Search gets half the Turn's allowance and the ask gets the rest. An
-  **Assessment** has no **Clock**: the Search gets its 2,000,000 nodes and the
-  ask is measured rather than capped.
+- **It asks the Search exactly as `search` does.** The Search spends its
+  2,000,000 nodes and the ask is bounded by `<PART>_BOT_DECIDER_TIMEOUT_MS` and
+  nothing else — there is no **Turn** budget for the two to split, which is what
+  a work budget rather than a wall-clock one buys
+  ([ADR-0019](../docs/adr/0019-the-search-spends-nodes-and-never-the-clock.md)).
 - **Ratification.** When the corrections in `llm.ts` are spent and the LLM has
   still not named a Shortlisted Move, the head is played, the line
   `ratifying the head` is logged, and the Move is counted as **ratified** in every
@@ -447,15 +448,6 @@ exercises is invisible to it: a **Move** the server refuses and excludes
 a displaced socket, a board that will not take a click, a **Clock** running out.
 A Decider that assesses well can still fail as a Bot, and `make bot-login` is
 still the only thing that says otherwise.
-
-### The Clock it shows is fabricated
-
-One fixed value, both sides equal, recorded in every Assessment. That is a known
-distortion and not a placeholder: `llm.ts` puts both **Clocks** into the prompt
-verbatim and tells the model to answer quickly when its own is low, so a full
-30-minute Clock on a Position at move 40 is a lie the model can read and a low
-one makes it answer fast and badly. The Stockfish Decider cannot see it at all,
-so this distorts exactly one of the two.
 
 ### What it records about a Shortlist
 

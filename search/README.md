@@ -55,7 +55,7 @@ count must match **exactly** — not close.
 ## What it is not
 
 No neural network, no opening book, no tablebase, no transposition table beyond
-move ordering, no pondering and no threads beyond the one shell. How long it may
+move ordering, no pondering and no threads beyond the one shell. How much it may
 search is always set by whoever asks
-([ADR-0018](../docs/adr/0018-nodes-on-the-bench-wall-clock-in-a-game.md)), and
+([ADR-0019](../docs/adr/0019-the-search-spends-nodes-and-never-the-clock.md)), and
 it has no strength dial of its own.

@@ -16,14 +16,12 @@ import { CORRECTIONS, answer, question } from "./llm.ts";
 /** Anything shaped like a UCI Move — `e2e4`, `e7e8q`. */
 const UCI = /\b[a-h][1-8][a-h][1-8][qrbn]?\b/g;
 
-const CLOCKS = { own: "4:58", opponent: "4:55" };
-
 /** After 1. e4, with Black to move: `e2e4` is not among Black's Moves, so a
  *  prompt that names it names a Move the Decider cannot answer with. */
 const AFTER_E4 = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1";
 
 test("names no move that was not offered", () => {
-  const choice = choiceFrom(AFTER_E4, "black", CLOCKS, new Set());
+  const choice = choiceFrom(AFTER_E4, "black", new Set());
   assert.ok(choice !== null);
 
   const named = question(choice).match(UCI) ?? [];
@@ -35,11 +33,24 @@ test("names no move that was not offered", () => {
 });
 
 test("names every offered move", () => {
-  const choice = choiceFrom(AFTER_E4, "black", CLOCKS, new Set());
+  const choice = choiceFrom(AFTER_E4, "black", new Set());
   assert.ok(choice !== null);
 
   const asked = question(choice);
   for (const move of choice.moves) assert.match(asked, new RegExp(`\\b${move}\\b`));
+});
+
+/** A **Decider** is handed no **Clock**, and this is the one place the guarantee
+ *  could rot without the compiler noticing
+ *  ([ADR-0019](../../../docs/adr/0019-the-search-spends-nodes-and-never-the-clock.md)). */
+test("says nothing about a clock", () => {
+  const choice = choiceFrom(AFTER_E4, "black", new Set());
+  assert.ok(choice !== null);
+
+  const asked = question(choice);
+  assert.ok(!/clock|\btime\b|hurry|quickly/i.test(asked), "the question speaks of a Clock");
+  // A readout as the header renders one: `mm:ss` is what used to be pasted in.
+  assert.doesNotMatch(asked, /\b\d{1,2}:[0-5]\d\b/, "the question shows something shaped like a Clock");
 });
 
 /** The correction loop, with the gateway stood in for.

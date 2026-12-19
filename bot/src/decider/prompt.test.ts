@@ -13,12 +13,10 @@ import { choiceFrom } from "./choice.ts";
 import { question } from "./prompt.ts";
 import type { Choice, Shortlisted } from "./types.ts";
 
-const CLOCKS = { own: "4:58", opponent: "4:55" };
-
 const OPENING = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
 function opening(): Choice {
-  const choice = choiceFrom(OPENING, "white", CLOCKS, new Set());
+  const choice = choiceFrom(OPENING, "white", new Set());
   assert.ok(choice !== null);
   return choice;
 }
@@ -51,6 +49,18 @@ test("the prompt carries no centipawn figure and no mate distance", () => {
     assert.ok(!asked.includes(figure), `the prompt shows ${figure}, which is a score`);
   }
   assert.ok(!/\bcp\b|centipawn|\bmate in\b/i.test(asked), "the prompt talks about scores");
+});
+
+/** The other one-line omission, held the same way. A **Decider** is handed no
+ *  **Clock** at all, and a prompt that mentioned one would be the one place the
+ *  guarantee could rot without the compiler noticing
+ *  ([ADR-0019](../../../docs/adr/0019-the-search-spends-nodes-and-never-the-clock.md)). */
+test("the prompt says nothing about a clock", () => {
+  const asked = question(opening(), SHORTLIST);
+
+  assert.ok(!/clock|\btime\b|hurry|quickly/i.test(asked), "the prompt speaks of a Clock");
+  // A readout as the header renders one: `mm:ss` is what used to be pasted in.
+  assert.doesNotMatch(asked, /\b\d{1,2}:[0-5]\d\b/, "the prompt shows something shaped like a Clock");
 });
 
 test("a line is shown six plies deep and no deeper, in SAN", () => {
@@ -86,10 +96,9 @@ test("the prompt drops the legal-move list and the opponent's replies", () => {
   assert.ok(!/opponent could then reply/i.test(asked), "the prompt still lists the replies");
 });
 
-test("the prompt shows the Position, the pieces and both Clocks", () => {
+test("the prompt shows the Position and where the pieces stand", () => {
   const asked = question(opening(), SHORTLIST);
 
   assert.ok(asked.includes(OPENING));
   assert.match(asked, /White: K e1/);
-  assert.ok(asked.includes("4:58") && asked.includes("4:55"));
 });

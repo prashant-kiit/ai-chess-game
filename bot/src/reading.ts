@@ -8,18 +8,6 @@
 /** The two Colours a Player plays as. */
 export type Colour = "white" | "black";
 
-/** Both Players' Clocks, as the header renders them: `mm:ss`.
- *
- * Read as the screen says them rather than as milliseconds. The app holds the
- * server's figure in a store and renders this, and reading the store is the one
- * thing the Bot may not do (`spec.md#the-ui-is-the-only-interface`) — so these
- * are a second behind at worst, which is a **Clock** and not a stopwatch.
- */
-export type Clocks = {
-  own: string;
-  opponent: string;
-};
-
 /** The `.game-ending` text, said the way the log says it.
  *
  * The screen words a Result for the Player reading it — "You won by

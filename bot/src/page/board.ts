@@ -9,7 +9,7 @@
 
 import type { Page } from "playwright";
 
-import type { Clocks, Colour } from "../reading.ts";
+import type { Colour } from "../reading.ts";
 import { CAUSED, PATIENCE } from "./waits.ts";
 
 /** How long to look for the promotion dialog before deciding the Move was not
@@ -101,31 +101,6 @@ export async function fen(page: Page): Promise<string> {
     throw new Error("the board is not carrying a data-fen \u2014 is the frontend up to date?");
   }
   return value.trim();
-}
-
-/** Both Clocks, as the header renders them.
- *
- * Found by the label and not by position in the DOM: the two readouts are the
- * same element with the same class, and "ours is the first one" is a fact about
- * markup order that nothing in the app promises to keep. `Clock.tsx` writes
- * "Your clock: …" for the Bot's own and "<username>'s clock: …" for the
- * Opponent's, which is a distinction made for a screen reader and so is as
- * durable as the readout itself.
- */
-export async function clocks(page: Page): Promise<Clocks> {
-  const readouts = await page.locator(".game-clock").evaluateAll((spans) =>
-    spans.map((span) => ({
-      label: span.getAttribute("aria-label") ?? "",
-      shown: (span.textContent ?? "").trim(),
-    })),
-  );
-
-  const own = readouts.find(({ label }) => label.startsWith("Your clock"));
-  const opponent = readouts.find(({ label }) => !label.startsWith("Your clock"));
-  if (own === undefined || opponent === undefined) {
-    throw new Error(`cannot read both clocks from ${JSON.stringify(readouts)}`);
-  }
-  return { own: own.shown, opponent: opponent.shown };
 }
 
 /** Wait, bounded, for a square to empty. */

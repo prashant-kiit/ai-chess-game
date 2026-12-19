@@ -1,9 +1,13 @@
 /** A Decider that asks an LLM, through an OpenAI-compatible gateway.
  *
  * One call per Move. It is shown the Position, where both sides' pieces stand,
- * both Clocks, every legal Move and every Move the Opponent could reply with,
- * and it answers with one of ours. Choosing the piece and choosing the square
- * are one question because anyone looking at a whole board only ever had one.
+ * every legal Move and every Move the Opponent could reply with, and it answers
+ * with one of ours. Choosing the piece and choosing the square are one question
+ * because anyone looking at a whole board only ever had one.
+ *
+ * **It is not shown a Clock**, and nothing in the prompt mentions time
+ * ([ADR-0019](../../../docs/adr/0019-the-search-spends-nodes-and-never-the-clock.md)):
+ * a model shown time it cannot act on invents urgency. `llm.test.ts` holds it.
  *
  * It knows no provider and no vendor SDK — only `BOT_DECIDER_BASE_URL` and a
  * model name. A new model or a new provider is a line in
@@ -80,21 +84,6 @@ export const OBJECTIVE =
   "Play to win. Before choosing, consider your opponent's best reply. Prefer " +
   "moves that deliver mate or win material, and do not leave your own pieces " +
   "hanging for nothing.";
-
-/** How to spend the Clock.
- *
- * A reasoning model will otherwise happily think for thirty seconds of a
- * five-minute Clock, which loses Games on time that it was winning on the
- * board. Advisory, because nothing here can cap the model's reasoning — the
- * gateway holds that knowledge, not the Bot. For `guided` it is more than
- * advisory in effect: the LLM's call comes out of the same budget as the
- * **Search** that produced its candidates.
- *
- * Exported with `OBJECTIVE`, and for the same reason.
- */
-export const PACE =
-  "Your clock is running while you think. If it is low, answer quickly with a " +
-  "sound move rather than reasoning longer for a better one.";
 
 type LlmConfig = Extract<DeciderConfig, { kind: "llm" }>;
 
@@ -207,7 +196,6 @@ export function question(choice: Choice): string {
     `You are playing ${choice.own} in a game of chess. It is your move.`,
     `Position, in FEN: ${choice.position}`,
     describePieces(choice.position),
-    `Your clock: ${choice.clocks.own}. Your opponent's clock: ${choice.clocks.opponent}.`,
     "",
     `Your legal moves, in UCI, and this list is complete: ${choice.moves.join(", ")}.`,
     // Named as unknown rather than left out. An empty list would read as "your
@@ -218,7 +206,6 @@ export function question(choice: Choice): string {
       : `Your opponent could then reply with: ${choice.opponentMoves.join(", ")}.`,
     "",
     OBJECTIVE,
-    PACE,
     UNKNOWNS,
     "",
     'Answer as JSON with a single key "move", whose value is one of your legal ' +

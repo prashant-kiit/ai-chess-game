@@ -15,10 +15,11 @@
  * against: the two are handed the same Shortlist by the same `Searching` and
  * differ only in what they do with it.
  *
- * **It reads the Clocks**, unlike `stockfish.ts`, which ignores them on purpose.
- * A **Baseline** has to be reproducible; a competitor should spend its time. In
- * an **Assessment** there is no real Clock at all, so the budget there is a
- * fixed node count instead — see `searching.ts`.
+ * **It reads no Clock.** The Search spends a fixed node count a **Position**, in
+ * a **Game** and in an **Assessment** alike, so this Decider plays the same
+ * strength on a fresh Clock and a nearly empty one — which is what makes an
+ * Assessment of it a measurement of the chess
+ * ([ADR-0019](../../../docs/adr/0019-the-search-spends-nodes-and-never-the-clock.md)).
  *
  * **It never defers to another Decider.** An answer the server will not take is
  * asked of this Search again, and a Search that cannot answer at all is
@@ -38,10 +39,10 @@ export function searchDecider(setting: Setting): Decider {
   let last: Shortlisting | null = null;
 
   return {
-    // Which budget was in force, in the one line the log prints at startup: a
-    // reader of a Game's log and a reader of an Assessment's summary should not
-    // have to guess which of the two this run was.
-    name: setting === "assessment" ? "search (2M nodes)" : "search (clock-derived)",
+    // The budget in the one line the log prints at startup — the same budget in
+    // a Game and on the bench (ADR-0019), named rather than implied so that a
+    // later change to the node count is visible in old Assessments.
+    name: "search (2M nodes)",
 
     shortlisting: () => last,
 

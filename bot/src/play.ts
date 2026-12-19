@@ -198,7 +198,7 @@ async function playMove(
     refused.moves.clear();
   }
 
-  const choice = choiceFrom(position, own, await board.clocks(page), refused.moves);
+  const choice = choiceFrom(position, own, refused.moves);
   if (choice === null) return "nothing";
 
   const uci = await decider.move(choice);

@@ -12,7 +12,7 @@
  * whole board at once.
  */
 
-import type { Clocks, Colour } from "../reading.ts";
+import type { Colour } from "../reading.ts";
 
 /** Everything a Decider is given to make one choice.
  *
@@ -26,8 +26,6 @@ export type Choice = {
   position: string;
   /** Which side the Bot is playing. */
   own: Colour;
-  /** Both Clocks, for a Decider that wants to spend its time accordingly. */
-  clocks: Clocks;
   /** Every legal Move, as UCI, with the refused ones of this Turn removed.
    *  Never empty: the Bot does not ask when there is nothing to choose from. */
   moves: readonly string[];
@@ -39,13 +37,13 @@ export type Choice = {
 /** What a run of a Decider is: a **Game** through the UI, or an **Assessment**
  *  on the bench.
  *
- * Only one Decider reads it, and only for its budget: the `search` one spends
- * wall-clock in a Game and a fixed node count in an Assessment, because an
- * `acpl` that depended on what else the laptop was doing would not be a number
- * two Assessments could be compared on
- * (`.scratch/search-decider/spec.md#the-search`). It is passed to `deciderFrom`
- * rather than read from the environment: the bench and the Bot are two call
- * sites, not two configurations.
+ * Only one Decider reads it, and only for its **history**: the `search` one
+ * replays the Moves of a Game it is in the middle of, and an Assessment has none
+ * to replay, because its **Positions** are unrelated to each other (ADR-0017).
+ * It no longer picks a budget — there is one, in a Game and on the bench alike
+ * ([ADR-0019](../../../docs/adr/0019-the-search-spends-nodes-and-never-the-clock.md)).
+ * It is passed to `deciderFrom` rather than read from the environment: the bench
+ * and the Bot are two call sites, not two configurations.
  */
 export type Setting = "game" | "assessment";
 

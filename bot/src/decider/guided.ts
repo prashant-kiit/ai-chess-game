@@ -28,27 +28,10 @@ import { Searching } from "./searching.ts";
 import { offeredOf, shortlistedFor } from "./shortlisting.ts";
 import type { Choice, Decider, Setting, Shortlisted, Shortlisting } from "./types.ts";
 
-/** How much of a **Turn**'s budget the Search may have, leaving the rest for the
- *  ask.
- *
- * **The LLM's call comes out of the same budget as the search**: a ten-second
- * Turn is ten seconds of searching *and* asking, not ten of each
- * (`.scratch/search-decider/spec.md#the-search`). Nothing here can cap what the
- * gateway takes — `PACE` in the prompt is advice and
- * `<PART>_BOT_DECIDER_TIMEOUT_MS` is a ceiling, not a reservation — so the half
- * that can be budgeted is. Half and not a tuned fraction, because a number
- * between 0 and 1 for this would be the strength dial ADR-0015 refuses.
- *
- * It applies to a **Clock** only. An **Assessment** budgets the Search in nodes
- * and does not budget the ask at all: there is no Clock to run out, and the
- * latency of the ask is one of the things being measured.
- */
-const SEARCH_SHARE = 0.5;
-
 type GuidedConfig = Extract<DeciderConfig, { kind: "guided" }>;
 
 export function guidedDecider(config: GuidedConfig, setting: Setting): Decider {
-  const searching = new Searching(setting, SEARCH_SHARE);
+  const searching = new Searching(setting);
   const gateway = asking(config);
   // What the last Move was chosen from, for an **Assessment** that records it
   // (`eval/rows.ts`). This is the Decider the three columns exist for.
@@ -80,8 +63,8 @@ export function guidedDecider(config: GuidedConfig, setting: Setting): Decider {
  * Three ways it answers, and the third is the interesting one:
  *
  * 1. **One Move offered: play it, and do not ask.** A forced mate or a single
- *    sound Move leaves nothing to choose between, so asking can only spend
- *    **Clock** and introduce a failure.
+ *    sound Move leaves nothing to choose between, so asking can only cost a
+ *    round trip and introduce a failure.
  * 2. **The LLM names a candidate: play it.** The corrections in `answer()` are
  *    `llm.ts`'s and are not reimplemented here, so an LLM that comes good on the
  *    second ask is an ordinary success and not a ratification.

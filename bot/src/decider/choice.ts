@@ -5,7 +5,7 @@
  * `page/`. The chess of it lives in `rules.ts`; this is the shape.
  */
 
-import type { Clocks, Colour } from "../reading.ts";
+import type { Colour } from "../reading.ts";
 import { legalMoves, opponentMoves, sideToMove } from "./rules.ts";
 import type { Choice } from "./types.ts";
 
@@ -29,7 +29,6 @@ import type { Choice } from "./types.ts";
 export function choiceFrom(
   position: string,
   own: Colour,
-  clocks: Clocks,
   refused: ReadonlySet<string>,
 ): Choice | null {
   if (sideToMove(position) !== own) return null;
@@ -40,7 +39,6 @@ export function choiceFrom(
   return {
     position,
     own,
-    clocks,
     moves,
     // Not filtered by `refused`: those are our Moves the server would not take,
     // and say nothing about what the Opponent may reply with.

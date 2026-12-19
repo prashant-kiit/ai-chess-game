@@ -19,7 +19,6 @@ function choiceWith(moves: readonly string[]): Choice {
   return {
     position: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
     own: "white",
-    clocks: { own: "15:00", opponent: "15:00" },
     moves,
     opponentMoves: null,
   };

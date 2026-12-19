@@ -12,11 +12,10 @@ import test from "node:test";
 import { chosenFrom } from "./search.ts";
 import type { Choice, Shortlist } from "./types.ts";
 
-function choiceWith(own: string, moves: readonly string[]): Choice {
+function choiceWith(moves: readonly string[]): Choice {
   return {
     position: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
     own: "white",
-    clocks: { own, opponent: own },
     moves,
     opponentMoves: null,
   };
@@ -32,7 +31,7 @@ function shortlistOf(...ucis: readonly string[]): Shortlist {
 
 test("the head of what is still offered is what gets played", () => {
   assert.equal(
-    chosenFrom(shortlistOf("e2e4", "d2d4").moves, choiceWith("15:00", ["e2e4", "d2d4"])),
+    chosenFrom(shortlistOf("e2e4", "d2d4").moves, choiceWith(["e2e4", "d2d4"])),
     "e2e4",
   );
 });

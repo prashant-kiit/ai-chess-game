@@ -13,43 +13,32 @@
 
 import { Worker } from "node:worker_threads";
 
-import { type Answer, type Budget, type Request, type Shortlist, workerPath } from "search";
+import { type Answer, type Request, type Shortlist, workerPath } from "search";
 
 import { log, messageOf } from "../log.ts";
 import { Transient, Unusable } from "./failures.ts";
 import { MoveHistory } from "./history.ts";
 import type { Choice, Setting } from "./types.ts";
 
-/** What the Search may spend, by what the run is.
+/** What the Search may spend on a **Position**, wherever it is asked.
  *
- * **Two budget sources, one Search**, and neither is a key — strength is not a
- * dial, for the reason `DEPTH` in `stockfish.ts` is not one.
+ * **One budget, and not a key** — strength is not a dial, for the reason `DEPTH`
+ * in `stockfish.ts` is not one.
  *
- * In a **Game** it is wall-clock: a thirtieth of what is left on the **Clock**,
- * never more than ten seconds on a Turn. Thirty Moves of reserve, which is a
- * whole phase of a Game. **The `guided` Decider's LLM call comes out of the same
- * ten seconds** — a Turn is ten seconds of searching *and* asking, not ten of
- * each — which is why there is one budget here and not one per Decider.
+ * 2,000,000 nodes, in an **Assessment** and in a **Game** alike. A budget that
+ * varied would make `acpl` depend on what else the laptop was doing, so two
+ * Assessments of one unchanged Decider would differ for reasons that are not
+ * chess — and a Game wants that comparability for the same reason the bench
+ * does: a Search that thinks for ten seconds on a fresh **Clock** and a hundred
+ * milliseconds on a nearly empty one is two players under one name, and the
+ * Assessment that measured it measured neither of them
+ * ([ADR-0019](../../../docs/adr/0019-the-search-spends-nodes-and-never-the-clock.md)).
  *
- * In an **Assessment** it is **2,000,000 nodes**, fixed in code beside the
- * **Judge**'s `DEPTH` and for the same reason: a wall-clock budget would make
- * `acpl` depend on what else the laptop was doing, and two Assessments of one
- * Decider would differ for reasons that are not chess
- * ([ADR-0018](../../../docs/adr/0018-nodes-on-the-bench-wall-clock-in-a-game.md)).
+ * **Nothing here reads a Clock.** A **Bot** that is nearly out of time searches
+ * no faster and may lose on **Timeout**, which is accepted rather than guarded:
+ * a threshold would be a Clock reaching a **Decider** under another name.
  */
-const BUDGETS = {
-  /** Nodes per Position in an Assessment. */
-  nodes: 2_000_000,
-  /** The most of a Turn's Clock to spend, and the share of it to take. */
-  capMs: 10_000,
-  share: 30,
-  /** What to spend when the Clock could not be read at all. The spec's rule is
-   *  `min(remaining / 30, 10s)` and says nothing about a Clock that is not
-   *  `mm:ss`, so this is the only number here that is not from the rule — and
-   *  it is small, because the way to be wrong about a Clock that might be
-   *  nearly out is to spend less and not more. */
-  unreadableMs: 250,
-} as const;
+const BUDGET_NODES = 2_000_000;
 
 /** How long past its budget the worker gets before the Turn is `Transient`.
  *
@@ -62,14 +51,18 @@ const SLACK_MS = 5_000;
 /** How slow a machine a **node** budget is still allowed to be running on.
  *
  * A node budget must not be bounded by wall-clock — that is the whole of
- * [ADR-0018](../../../docs/adr/0018-nodes-on-the-bench-wall-clock-in-a-game.md)
+ * [ADR-0019](../../../docs/adr/0019-the-search-spends-nodes-and-never-the-clock.md)
  * — so the deadline for one is deliberately absurd: a twentieth of the slowest
  * rate ever measured here, so only a thread that has stopped searching can
- * reach it, never one that is merely searching slowly.
+ * reach it, never one that is merely searching slowly. With one budget
+ * everywhere, every **Turn** now carries the same 45 seconds — 2M nodes at this
+ * rate, plus `SLACK_MS` — which is a wedge detector and not a budget: the Search
+ * stops itself at 2,000,000 nodes, so a Turn that reaches 45 seconds is a dead
+ * thread, and tightening it would make a slow laptop look like a crash.
  */
 const SLOWEST_NODES_PER_MS = 50;
 
-/** One run's Search: a worker thread, a budget rule and a history.
+/** One run's Search: a worker thread, a fixed budget and a history.
  *
  * Asked once per Turn and answers a Shortlist. Every failure it raises is one
  * of the two a Decider may — `Unusable` for an answer, `Transient` for a thread
@@ -91,25 +84,21 @@ export class Searching {
    *  instance that would reset on every row. */
   private readonly history: MoveHistory | null;
 
-  /** `share` is how much of a **Turn**'s Clock this Search may have, for a
-   *  Decider that has something else to pay for out of the same Turn —
-   *  `guided.ts`'s LLM call. `1` is the whole of it, which is `search.ts`. It
-   *  does nothing in an **Assessment**, where the budget is nodes. */
-  constructor(
-    private readonly setting: Setting,
-    private readonly share = 1,
-  ) {
+  /** `setting` is read for the history and for nothing else: both Deciders
+   *  built on this Search spend the same budget, so there is nothing here for a
+   *  Decider with its own LLM call to pay for out of a share of a **Turn**. */
+  constructor(setting: Setting) {
     this.history = setting === "assessment" ? null : new MoveHistory();
   }
 
-  /** The Shortlist for this Turn, at this Turn's budget. */
+  /** The Shortlist for this Turn, at the one budget every Turn gets. */
   async shortlist(choice: Choice): Promise<Shortlist> {
     this.searcher ??= start();
 
     try {
       return await this.searcher.search(
         choice.position,
-        budgetFor(choice, this.setting, this.share),
+        BUDGET_NODES,
         this.history?.observe(choice.position),
       );
     } catch (error) {
@@ -124,34 +113,6 @@ export class Searching {
       throw error instanceof Transient ? error : new Transient(messageOf(error));
     }
   }
-}
-
-/** What to spend on this Turn. Exported for `searching.test.ts`: the Clock rule
- *  is the one piece of chess judgement in this file, and the rest of it is a
- *  worker thread. */
-export function budgetFor(choice: Choice, setting: Setting, share = 1): Budget {
-  // Nodes, and `share` deliberately ignored: an Assessment has no Clock for a
-  // second thing to come out of, and scaling the node budget by who is asking
-  // would make two Assessments of one Search incomparable (ADR-0018).
-  if (setting === "assessment") return { nodes: BUDGETS.nodes };
-
-  const remaining = remainingMs(choice.clocks.own);
-  if (remaining === null) return { ms: Math.round(BUDGETS.unreadableMs * share) };
-
-  // `min(remaining / 30, 10s)`, and no floor under it: a Clock with four
-  // seconds left is a Clock that wants a Move now, and a Search given a
-  // hundred milliseconds still answers a legal one.
-  return { ms: Math.round(Math.min(BUDGETS.capMs, remaining / BUDGETS.share) * share) };
-}
-
-/** A **Clock** as the header renders it, in milliseconds, or `null` for
- *  anything that is not `mm:ss`. */
-function remainingMs(clock: string): number | null {
-  const found = /^(?<minutes>\d+):(?<seconds>[0-5]\d)$/.exec(clock.trim());
-  const minutes = Number(found?.groups?.minutes);
-  const seconds = Number(found?.groups?.seconds);
-  if (!Number.isInteger(minutes) || !Number.isInteger(seconds)) return null;
-  return (minutes * 60 + seconds) * 1000;
 }
 
 function start(): SearchWorker {
@@ -181,16 +142,22 @@ class SearchWorker {
     this.worker.unref();
   }
 
-  /** One Shortlist, or a failure. */
+  /** One Shortlist, or a failure.
+   *
+   * **Nodes and not a `Budget`.** `search/`'s budget is a node count *or* a
+   * duration, and the Bot only ever spends the first
+   * ([ADR-0019](../../../docs/adr/0019-the-search-spends-nodes-and-never-the-clock.md)):
+   * a `Budget` here would mean a `"ms" in budget` branch no call site can reach,
+   * and the deadline below would stop being the one number it now always is.
+   */
   async search(
     position: string,
-    budget: Budget,
+    nodes: number,
     history: readonly string[] | undefined,
   ): Promise<Shortlist> {
     this.next += 1;
-    const request: Request = { id: this.next, position, budget, history };
-    const deadline =
-      ("ms" in budget ? budget.ms : budget.nodes / SLOWEST_NODES_PER_MS) + SLACK_MS;
+    const request: Request = { id: this.next, position, budget: { nodes }, history };
+    const deadline = nodes / SLOWEST_NODES_PER_MS + SLACK_MS;
 
     return await new Promise<Shortlist>((resolve, reject) => {
       const timer = setTimeout(() => {

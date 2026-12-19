@@ -21,7 +21,7 @@ import type { Choice, Shortlist } from "./types.ts";
 const OPENING = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
 function opening(): Choice {
-  const choice = choiceFrom(OPENING, "white", { own: "4:58", opponent: "4:55" }, new Set());
+  const choice = choiceFrom(OPENING, "white", new Set());
   assert.ok(choice !== null);
   return choice;
 }
@@ -53,7 +53,7 @@ function gateway(replies: readonly string[]): {
 }
 
 /** A forced mate or a single sound Move leaves nothing to choose between, and
- *  asking can only introduce a failure — a **Clock** spent, a reply that is not
+ *  asking can only introduce a failure — a round trip spent, a reply that is not
  *  a Move, a ratification counted against a Position nobody was undecided
  *  about. */
 test("a single-Move Shortlist is played without the gateway being reached", async () => {
@@ -107,7 +107,7 @@ test("an LLM corrected into naming a candidate is not a ratification", async () 
  *  names the refused Move, which is exactly the answer the list it was shown
  *  does not contain. */
 test("a Move the server has refused is neither offered nor ratified into", async () => {
-  const choice = choiceFrom(OPENING, "white", { own: "4:58", opponent: "4:55" }, new Set(["e2e4"]));
+  const choice = choiceFrom(OPENING, "white", new Set(["e2e4"]));
   assert.ok(choice !== null);
   const { ask, asked } = gateway([JSON.stringify({ move: "e2e4" })]);
 
@@ -122,7 +122,7 @@ test("a Move the server has refused is neither offered nor ratified into", async
 /** The same Turn with only one Move left offered: there is nothing to choose
  *  between, so it is played unasked and is not a ratification either. */
 test("a Shortlist with one Move left offered is played, not ratified", async () => {
-  const choice = choiceFrom(OPENING, "white", { own: "4:58", opponent: "4:55" }, new Set(["e2e4"]));
+  const choice = choiceFrom(OPENING, "white", new Set(["e2e4"]));
   assert.ok(choice !== null);
   const { ask, asked } = gateway([JSON.stringify({ move: "e2e4" })]);
 

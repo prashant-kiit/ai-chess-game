@@ -91,9 +91,10 @@ export type DeciderConfig =
       /** This repo's own **Search**, playing the head of its **Shortlist**.
        *
        * **No keys at all.** Its budget is fixed in `decider/searching.ts` — 2M
-       * nodes on the bench, a thirtieth of the **Clock** in a **Game** — and its
-       * strength is not a dial, the same stance `stockfish`'s `DEPTH` and the
-       * Judge's take. A window key or a node key would make a run's strength
+       * nodes a **Position**, in a **Game** and on the bench alike
+       * ([ADR-0019](../../docs/adr/0019-the-search-spends-nodes-and-never-the-clock.md))
+       * — and its strength is not a dial, the same stance `stockfish`'s `DEPTH`
+       * and the Judge's take. A window key or a node key would make a run's strength
        * unreportable as the Decider's name alone
        * ([ADR-0015](../../docs/adr/0015-the-search-shortlists-and-does-not-choose.md)).
        */

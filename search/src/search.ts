@@ -81,8 +81,8 @@ const MAX_SHORTLIST = 5;
 const MATE = 30_000;
 const INFINITY = 40_000;
 
-/** Deeper than iterative deepening will ever reach in ten seconds, and the
- *  bound on how long a quiescence check sequence may run. */
+/** Deeper than iterative deepening will ever reach on any budget a caller gives
+ *  it, and the bound on how long a quiescence check sequence may run. */
 const MAX_PLY = 64;
 
 /** How often the budget is looked at. Every node would be a `Date.now()` per
@@ -167,8 +167,8 @@ class Searcher {
     }
 
     // One legal Move: there is nothing to search. The Shortlist holds exactly
-    // that Move, and in a **Game** the **Clock** keeps the seconds a search
-    // would have spent proving what the generator already said.
+    // that Move, and the caller keeps the budget a search would have spent
+    // proving what the generator already said.
     //
     // The score is the **static** evaluation of the Position the Move leads to,
     // and `depth` is 0 to say so. A searched score would cost the seconds this

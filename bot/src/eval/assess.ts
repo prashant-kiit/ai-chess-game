@@ -25,25 +25,6 @@ import type { Judge } from "./judge.ts";
 import { type Row, appendRow } from "./rows.ts";
 import type { Loaded, Position } from "./suite.ts";
 
-/** The **Clock** both sides are shown, `mm:ss` as the header renders it.
- *
- * **Fabricated, and a known distortion.** `llm.ts` puts both Clocks into the
- * prompt verbatim and tells the model to answer quickly when its own is low, so
- * this is part of the Candidate's input and not a placeholder: a full 30-minute
- * Clock on a Position at move 40 is a lie the model can read, and a low one
- * makes it answer fast and badly.
- *
- * **Fixed**, because a Clock that varied between Assessments would be a second
- * dial nobody chose. **Equal**, so it never tells the model it is behind.
- * **Recorded** in every Assessment, so a later reader knows what the model was
- * told. Half of `APP_GAME_MINUTES`, which is neither the lie of a full Clock on
- * a late Position nor the hurry of a nearly empty one.
- *
- * The Stockfish Decider cannot see it at all — it ignores both Clocks and
- * searches to a fixed depth — so this distorts exactly one of the two Deciders.
- */
-export const CLOCK = "15:00";
-
 /** Nothing has been refused, because there is no server to refuse anything. */
 const REFUSED: ReadonlySet<string> = new Set();
 
@@ -101,7 +82,7 @@ async function assessOne(
   // `own` comes from the FEN, so this can only answer `null` for a Suite entry
   // the loader should have refused. Loudly either way: a `null` quietly skipped
   // is a Position missing from a mean nobody would question.
-  const choice = choiceFrom(position.fen, position.own, { own: CLOCK, opponent: CLOCK }, REFUSED);
+  const choice = choiceFrom(position.fen, position.own, REFUSED);
   if (choice === null) {
     throw new Fatal(`suite entry ${index} (${position.fen}) is not a choice — choiceFrom said null`);
   }

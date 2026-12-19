@@ -58,7 +58,7 @@ A **Decider** that is a chess program searching the **Position** for itself. It 
 _Avoid_: AI, bot, computer, opponent, Stockfish — Stockfish is one Engine, not the concept.
 
 **Search**:
-A chess program that searches a **Position** for itself and answers with a **Shortlist**. It is not a **Decider** and never chooses: it says which **Moves** it could not separate, and something else picks one of them. Its strength is its own — it consults no **Gateway**, no model and nothing over a network — and how long it may search is always set by whoever asks, never by the Search.
+A chess program that searches a **Position** for itself and answers with a **Shortlist**. It is not a **Decider** and never chooses: it says which **Moves** it could not separate, and something else picks one of them. Its strength is its own — it consults no **Gateway**, no model and nothing over a network — and how much it may search is always set by whoever asks, never by the Search.
 _Avoid_: engine, minimax, AI, ranker, evaluator — an **Engine** chooses and a Search does not, and the thing that values a Position is a **Judge**.
 
 **Shortlist**:

@@ -5,10 +5,10 @@
  * because the two Deciders ask different questions and `llm.ts`'s is
  * **unchanged**: the `llm` Decider still chooses from every legal **Move**.
  *
- * **What is shown**: the **Position**, where the pieces stand, both **Clocks**,
- * and each Shortlisted Move with six plies of its line in SAN and where the
- * pieces stood at the end of it. An LLM handed a line and no resulting Position
- * has to replay six plies in its head, which is an LLM guessing.
+ * **What is shown**: the **Position**, where the pieces stand, and each
+ * Shortlisted Move with six plies of its line in SAN and where the pieces stood
+ * at the end of it. An LLM handed a line and no resulting Position has to replay
+ * six plies in its head, which is an LLM guessing.
  *
  * **What is not shown: the score.** It is in the `Shortlisted` type and omitted
  * here, in one place, reviewable as one line — `prompt.test.ts` is what holds
@@ -16,6 +16,12 @@
  * ordered best first and the score says which one that is; hiding the lines
  * instead would make it guess. Hiding the score from the LLM is not hiding it
  * from anyone else: it is in the log line and in every Assessment's rows.
+ *
+ * **What is not shown: a Clock.** No **Decider** is handed a **Clock** at all
+ * ([ADR-0019](../../../docs/adr/0019-the-search-spends-nodes-and-never-the-clock.md)),
+ * so there is no clock line and no sentence about answering quickly. Shown a
+ * clock it could do nothing about, a model invents urgency; `prompt.test.ts` is
+ * what holds this, as it holds the score.
  *
  * **What is dropped**: the full legal-move list and the opponent-replies list
  * that `llm.ts` shows. The Shortlist has replaced the first as the thing being
@@ -26,7 +32,7 @@
  * `{"move": "e2e4"}`, a 3B model answered `e2e4` to every Position.
  */
 
-import { OBJECTIVE, PACE } from "./llm.ts";
+import { OBJECTIVE } from "./llm.ts";
 import { afterLine, describePieces } from "./rules.ts";
 import type { Choice, Shortlisted } from "./types.ts";
 
@@ -72,13 +78,11 @@ export function question(choice: Choice, shortlist: readonly Shortlisted[]): str
     `You are playing ${choice.own} in a game of chess. It is your move.`,
     `Position, in FEN: ${choice.position}`,
     describePieces(choice.position),
-    `Your clock: ${choice.clocks.own}. Your opponent's clock: ${choice.clocks.opponent}.`,
     "",
     SHORTLIST,
     "",
     ...shortlist.flatMap((move) => candidate(choice.position, move)),
     OBJECTIVE,
-    PACE,
     UNSEEN,
     "",
     'Answer as JSON with a single key "move", whose value is one of the moves ' +

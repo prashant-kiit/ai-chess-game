@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import { type DeciderConfig, readDeciderFor } from "../config.ts";
 import { deciderFrom } from "../decider/index.ts";
 import { log, messageOf, setPart } from "../log.ts";
-import { CLOCK, assess } from "./assess.ts";
+import { assess } from "./assess.ts";
 import { JUDGE, startJudge } from "./judge.ts";
 import { metricsOf } from "./stats.ts";
 import { type Provenance, summaryOf } from "./summary.ts";
@@ -58,9 +58,9 @@ async function main(): Promise<void> {
   setPart(`assess:${part}`);
 
   const config = readDeciderFor(part);
-  // **An Assessment, which is what sets the `search` Decider's budget**: a
-  // fixed node count rather than a share of a **Clock** that is fabricated here
-  // anyway (`assess.ts` — `CLOCK`).
+  // **An Assessment**, which is what the `search` Decider replays no history
+  // for: its **Positions** are unrelated to each other. The budget is the same
+  // one a **Game** spends (ADR-0019), so this no longer chooses it.
   const decider = deciderFrom(config, "assessment");
   const suite = loadSuite(join(SUITES, `${name}.json`), name);
   log(`suite ${name} (${suite.positions.length} positions), decider ${decider.name}`);
@@ -128,7 +128,6 @@ function provenanceOf(
     model: config.kind === "llm" ? config.model : null,
     skill: config.kind === "stockfish" ? config.skill : null,
     judge: `${JUDGE.engine} at skill ${JUDGE.skill}, depth ${JUDGE.depth}`,
-    clock: CLOCK,
     sha: gitSha(),
     chessJs: chessJsVersion(),
     startedAt: startedAt.toISOString(),
