@@ -95,7 +95,7 @@ export function summaryOf(provenance: Provenance, metrics: Metrics): string {
     "matching nothing, and reading the match rate as the headline would call that",
     "Decider worse than it is.",
     "",
-    ...shortlistSection(metrics.shortlists),
+    ...shortlistSection(metrics.shortlists, provenance.decider),
     "## Reading this against another Assessment",
     "",
     "**Cost is heavy-tailed** — a handful of blunders dominate the mean — so two",
@@ -122,21 +122,50 @@ export function summaryOf(provenance: Provenance, metrics: Metrics): string {
 /** The section an Assessment of a **Shortlist**-backed **Decider** adds, and
  *  nothing at all for one without.
  *
- * It ends in a sentence and not a table, because the last two numbers only mean
- * anything as a pair: `acpl` over the Positions where the LLM overrode the head,
- * beside what the head would have Cost on those same Positions. **That is the
- * verdict on the LLM and nothing else in this harness can produce it**, so it is
- * stated plainly — including when it says the LLM makes the Decider worse.
+ * **What it says depends on whether anything chose.** A `search` Assessment has
+ * Shortlists and no chooser — it plays the head by construction — so it gets the
+ * two counts and a sentence saying how much room a chooser would have had.
+ * Writing "the LLM was asked about 167 positions" under a Decider that has no
+ * LLM is the kind of wrong that a reader believes.
+ *
+ * For `guided` it ends in a sentence and not a table, because the last two
+ * numbers only mean anything as a pair: `acpl` over the Positions where the LLM
+ * overrode the head, beside what the head would have Cost on those same
+ * Positions. **That is the verdict on the LLM and nothing else in this harness
+ * can produce it**, so it is stated plainly — including when it says the LLM
+ * makes the Decider worse.
  */
-function shortlistSection(figures: ShortlistFigures | null): string[] {
+function shortlistSection(figures: ShortlistFigures | null, decider: string): string[] {
   if (figures === null) return [];
+
+  // The Decider's kind and not the numbers, because the two cases are
+  // indistinguishable from the rows: a `guided` run whose LLM agreed with the
+  // head every time reports exactly what a `search` run reports.
+  if (!CHOOSES_FROM_A_SHORTLIST.includes(decider)) {
+    return [
+      "## The Shortlist",
+      "",
+      ...table([
+        ["positions with a shortlist", String(figures.positions)],
+        ["positions with more than one move in it", String(figures.undecided)],
+      ]),
+      "",
+      `This Decider plays the head of the Shortlist by construction, so there is`,
+      "nothing here to ratify, disagree with or cost against the head — those",
+      "figures belong to a `guided` Assessment. What the two counts say is how much",
+      `room a chooser would have had: on ${figures.undecided} of ${figures.positions} positions the`,
+      "**Search** could not separate more than one **Move**, and on the rest there",
+      "was nothing to choose between.",
+      "",
+    ];
+  }
 
   return [
     "## The Shortlist",
     "",
     ...table([
       ["positions with a shortlist", String(figures.positions)],
-      ["positions the LLM was asked about", String(figures.asked)],
+      ["positions the LLM was asked about", String(figures.undecided)],
       ["ratification rate", percent(figures.ratificationRate)],
       ["disagreement rate", percent(figures.disagreementRate)],
       ["positions it overrode the head on", String(figures.overrode)],
@@ -157,12 +186,17 @@ function shortlistSection(figures: ShortlistFigures | null): string[] {
   ];
 }
 
+/** The **Deciders** that put a chooser in front of a **Shortlist**. One name,
+ *  because there is one such Decider; a list rather than an `=== "guided"` so
+ *  that a second one is an entry here and not a condition to find. */
+const CHOOSES_FROM_A_SHORTLIST = ["guided"];
+
 /** The one sentence the feature was built to produce. */
 function verdict(figures: ShortlistFigures): string {
   if (figures.overrode === 0) {
     return (
-      `The LLM never overrode the head: on all ${figures.asked} positions it was asked ` +
-      "about it either chose the head or did not answer, so this Assessment says nothing " +
+      "The LLM never overrode the head: it did not disagree once across the " +
+      `${figures.undecided} positions it was asked about, so this Assessment says nothing ` +
       "about the LLM's chess and everything about its agreement."
     );
   }

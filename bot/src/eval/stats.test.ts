@@ -228,7 +228,7 @@ test("the ratification rate is over the Positions the LLM was actually asked", (
   const shortlists = metricsOf(rows).shortlists;
   assert.ok(shortlists !== null);
   assert.equal(shortlists.positions, 3);
-  assert.equal(shortlists.asked, 2);
+  assert.equal(shortlists.undecided, 2);
   assert.equal(shortlists.ratificationRate, 0.5);
 });
 
@@ -271,4 +271,16 @@ test("a Position the Decider failed is in no Shortlist rate", () => {
   assert.ok(shortlists !== null);
   assert.equal(shortlists.positions, 1);
   assert.equal(shortlists.overrode, 1);
+});
+
+test("a Decider with no chooser still reports how undecided the Search was", () => {
+  // A `search` Assessment: it played the head of every Shortlist, so the rates
+  // are all zero and the two counts are the whole of what it has to say.
+  const rows = [shortlisted(0, 10, 0, false, 5), shortlisted(1, 0, 0, false, 1)];
+
+  const shortlists = metricsOf(rows).shortlists;
+  assert.ok(shortlists !== null);
+  assert.equal(shortlists.positions, 2);
+  assert.equal(shortlists.undecided, 1);
+  assert.equal(shortlists.overrode, 0);
 });

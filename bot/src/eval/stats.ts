@@ -84,12 +84,16 @@ export type Metrics = {
 export type ShortlistFigures = {
   /** Positions that had a Shortlist at all. */
   positions: number;
-  /** Positions where there was more than one Shortlisted **Move**, which are the
-   *  Positions the LLM was asked about. **The denominator of the two rates
-   *  below**: a Position with one sound Move is not asked about at all, and
-   *  counting it as a Position the LLM answered would flatter a Decider whose
-   *  LLM never answers. */
-  asked: number;
+  /** Positions where the **Shortlist** held more than one **Move** — the ones
+   *  the Search could not settle on its own, and so the ones a `guided` run
+   *  actually asks its LLM about.
+   *
+   * **The denominator of the two rates below**: a Position with one sound Move
+   * is never asked about, and counting it as a Position the LLM answered would
+   * flatter a Decider whose LLM never answers. Named for what it is rather than
+   * for what `guided` does with it, because a `search` Assessment has these
+   * Positions too and no LLM to ask. */
+  undecided: number;
   /** Share of the asked Positions where the LLM did not name a Shortlisted Move
    *  and the head was played. */
   ratificationRate: number | null;
@@ -137,21 +141,21 @@ function shortlistsOf(rows: readonly Row[]): ShortlistFigures | null {
 
   // Asked only where there was something to choose between. A Position whose
   // Shortlist held one Move was played unasked (`decider/guided.ts`).
-  const asked = shortlisted.filter((row) => row.shortlist.length > 1);
+  const undecided = shortlisted.filter((row) => row.shortlist.length > 1);
   // An override is a Position where the LLM answered, and answered something
   // other than the head. `ratified` is tested rather than inferred from the
   // index: a ratification plays the head and so indexes `0`, but an invariant
   // this number depends on is better enforced than asserted — that is exactly
   // how the index bug `shortlisting.test.ts` now holds got as far as it did.
-  const overrode = asked.filter(
+  const overrode = undecided.filter(
     (row) => row.chose > 0 && !row.ratified && row.failure === null,
   );
 
   return {
     positions: shortlisted.length,
-    asked: asked.length,
-    ratificationRate: shareOf(asked.filter((row) => row.ratified).length, asked.length),
-    disagreementRate: shareOf(overrode.length, asked.length),
+    undecided: undecided.length,
+    ratificationRate: shareOf(undecided.filter((row) => row.ratified).length, undecided.length),
+    disagreementRate: shareOf(overrode.length, undecided.length),
     overrode: overrode.length,
     overrodeAcpl: meanOf(overrode.map((row) => row.cost).filter(isNumber)),
     // Over the same Positions, which is the whole point of the pair. A row that

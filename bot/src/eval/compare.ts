@@ -23,6 +23,19 @@ import { readRows } from "./rows.ts";
 import { type ShortlistFigures, type Side, comparisonOf, metricsOf } from "./stats.ts";
 import { percent } from "./summary.ts";
 
+/** The **Deciders** that put a chooser in front of a **Shortlist**, as
+ *  `summary.ts` has it. Here too rather than imported, because this file reads a
+ *  `decider` row out of a `summary.md` that any version of this harness may have
+ *  written.
+ *
+ * **Above `main()` on purpose.** This file runs `main()` while the module is
+ * still evaluating, so a `const` declared further down is in the temporal dead
+ * zone by the time the first Assessment is logged — which is a crash on the one
+ * path no test covers, because `compare.ts` is a script and not a module with a
+ * seam.
+ */
+const CHOOSES_FROM_A_SHORTLIST = ["guided"];
+
 try {
   main();
   process.exit(0);
@@ -73,11 +86,24 @@ function main(): void {
  * a ratification rate with a made-up interval would be a second verdict nobody
  * tested.
  */
-function logFigures({ side, shortlists: figures }: Assessment): void {
+function logFigures({ side, shortlists: figures, decider }: Assessment): void {
   if (figures === null) return;
 
+  // A Decider with no chooser in front of its Shortlist has no rates worth
+  // printing — it played the head on every one of them — so it gets the count
+  // and nothing it did not do. `summary.ts` draws the same line for the same
+  // reason: the rows of the two cases are identical, and only the kind says
+  // whether anything was asked.
+  if (!CHOOSES_FROM_A_SHORTLIST.includes(decider)) {
+    log(
+      `${side.label}: ${decider} played the head of all ${figures.positions} shortlists, ` +
+        `${figures.undecided} of which held more than one move.`,
+    );
+    return;
+  }
+
   log(
-    `${side.label}: the LLM was asked about ${figures.asked} of ${figures.positions} ` +
+    `${side.label}: the LLM was asked about ${figures.undecided} of ${figures.positions} ` +
       `shortlisted positions, ratified ${percent(figures.ratificationRate)}, overrode the head ` +
       `on ${figures.overrode}` +
       (figures.overrodeAcpl === null || figures.headAcpl === null
@@ -86,9 +112,10 @@ function logFigures({ side, shortlists: figures }: Assessment): void {
   );
 }
 
+
 /** One Assessment, as this file reads it: the two numbers the verdict is about,
  *  and what its Shortlist did. */
-type Assessment = { side: Side; shortlists: ShortlistFigures | null };
+type Assessment = { side: Side; shortlists: ShortlistFigures | null; decider: string };
 
 /** One Assessment reduced to what comparing needs.
  *
@@ -110,6 +137,9 @@ function sideOf(dir: string): Assessment {
       interval: metrics.interval,
     },
     shortlists: metrics.shortlists,
+    // Out of the summary and not out of the rows: which Decider ran is
+    // provenance, and provenance lives in the summary.
+    decider: provenance(summary, "decider", dir),
   };
 }
 
