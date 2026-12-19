@@ -132,3 +132,97 @@ test("a Shortlist with one Move left offered is played, not ratified", async () 
   });
   assert.equal(asked.messages.length, 0);
 });
+
+/** The prompt shows each candidate twice — `Move g1f3, written Nf3.` — and asks
+ *  for "one of the moves above copied exactly as it is written", so a model that
+ *  copies the SAN has done as it was told. It is the same Move: the SAN came off
+ *  the same `Shortlisted` as the UCI, so taking it is membership and not a
+ *  guess.
+ *
+ * Note `shortlistOf` writes the UCI into `san`, which is why every test above
+ * passes with the two notations conflated. */
+test("the SAN the prompt showed is the Move that is played, not a ratification", async () => {
+  const shortlist: Shortlist = {
+    moves: [
+      { uci: "e2e4", san: "e4", line: ["e4"], score: { cp: 0 } },
+      { uci: "g1f3", san: "Nf3", line: ["Nf3"], score: { cp: 0 } },
+    ],
+    nodes: 1_000,
+    depth: 8,
+  };
+  const { ask, asked } = gateway([JSON.stringify({ move: "Nf3" })]);
+
+  assert.deepEqual(await guidedMove(offeredOf(shortlist, opening()), opening(), ask), {
+    uci: "g1f3",
+    ratified: false,
+  });
+  assert.equal(asked.messages.length, 1);
+});
+
+/** Casing is `offeredMove`'s to tidy, here as everywhere: a model that shouts
+ *  its SAN has still named the Move. */
+test("a SAN is read however the model cased it", async () => {
+  const shortlist: Shortlist = {
+    moves: [
+      { uci: "e2e4", san: "e4", line: ["e4"], score: { cp: 0 } },
+      { uci: "g1f3", san: "Nf3", line: ["Nf3"], score: { cp: 0 } },
+    ],
+    nodes: 1_000,
+    depth: 8,
+  };
+  const { ask } = gateway([JSON.stringify({ move: " NF3 " })]);
+
+  assert.deepEqual(await guidedMove(offeredOf(shortlist, opening()), opening(), ask), {
+    uci: "g1f3",
+    ratified: false,
+  });
+});
+
+/** The one case a Shortlist can make ambiguous, and the one that must not be
+ *  guessed: `Bxc3` and `bxc3` are the same string once cased, and both are legal
+ *  here. Neither spelling is accepted, so the reply is an ordinary unusable one
+ *  — corrected, then ratified — rather than a coin toss between a bishop and a
+ *  pawn. */
+test("a SAN two candidates share once cased names neither of them", async () => {
+  const position = "rn1qk1nr/p1pppppp/8/4b3/1p6/2N5/PPPP1PPP/R1BQKBNR b KQkq - 0 1";
+  const choice = choiceFrom(position, "black", new Set());
+  assert.ok(choice !== null);
+  const shortlist: Shortlist = {
+    moves: [
+      { uci: "b4c3", san: "bxc3", line: ["bxc3"], score: { cp: 0 } },
+      { uci: "e5c3", san: "Bxc3", line: ["Bxc3"], score: { cp: 0 } },
+    ],
+    nodes: 1_000,
+    depth: 8,
+  };
+  const { ask, asked } = gateway([JSON.stringify({ move: "bxc3" })]);
+
+  assert.deepEqual(await guidedMove(offeredOf(shortlist, choice), choice, ask), {
+    uci: "b4c3",
+    ratified: true,
+  });
+  assert.equal(asked.messages.length, 1 + CORRECTIONS);
+});
+
+/** What a correction tells the model to copy is still one notation. The
+ *  alternative spellings are accepted and never suggested: a correction that
+ *  listed both would be teaching the model the notation that went wrong. */
+test("a correction offers the UCI list and never the SAN", async () => {
+  const shortlist: Shortlist = {
+    moves: [
+      { uci: "e2e4", san: "e4", line: ["e4"], score: { cp: 0 } },
+      { uci: "g1f3", san: "Nf3", line: ["Nf3"], score: { cp: 0 } },
+    ],
+    nodes: 1_000,
+    depth: 8,
+  };
+  const { ask, asked } = gateway([JSON.stringify({ move: "castles" }), JSON.stringify({ move: "g1f3" })]);
+
+  assert.deepEqual(await guidedMove(offeredOf(shortlist, opening()), opening(), ask), {
+    uci: "g1f3",
+    ratified: false,
+  });
+  const correction = asked.messages[1]?.at(-1)?.content ?? "";
+  assert.ok(correction.includes("e2e4, g1f3"), `the UCI list was not offered: ${correction}`);
+  assert.ok(!/Nf3/i.test(correction), `the correction offered a SAN: ${correction}`);
+});

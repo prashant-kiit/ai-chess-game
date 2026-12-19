@@ -28,6 +28,13 @@
  * chosen from, and the second was a one-ply stand-in for exactly the lookahead
  * the **Search** now does properly.
  *
+ * **Both spellings are answerable.** Each candidate is shown as a code and as
+ * chess notation, so the closing instruction says both name the same Move rather
+ * than leaving a model to guess which half "copied exactly as it is written"
+ * meant. `guided.ts` accepts either; before it did, a model answering the
+ * notation it had just been shown spent its corrections and ratified the head,
+ * which threw its actual choice away — the one thing ADR-0015 measures.
+ *
  * No example Move anywhere, for the reason `llm.ts` gives: shown
  * `{"move": "e2e4"}`, a 3B model answered `e2e4` to every Position.
  */
@@ -86,8 +93,11 @@ export function question(choice: Choice, shortlist: readonly Shortlisted[]): str
     UNSEEN,
     "",
     'Answer as JSON with a single key "move", whose value is one of the moves ' +
-      'above copied exactly as it is written: {"move": "<one of the moves above>"}. ' +
-      "A promotion is five characters, the last being the piece the pawn becomes.",
+      "above, copied exactly. Each move above is given twice, once as the code " +
+      "the program plays it by and once as it is written in chess notation; " +
+      'either names it, because the two are the same move: {"move": "<one of the ' +
+      'moves above>"}. A promotion is five characters, the last being the piece ' +
+      "the pawn becomes.",
   ].join("\n");
 }
 

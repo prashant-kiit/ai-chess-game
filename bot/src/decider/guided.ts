@@ -98,6 +98,7 @@ export async function guidedMove(
       offered.map((move) => move.uci),
       question(choice, offered),
       ask,
+      spellings(offered),
     );
     return { uci: offeredMove(named, choice.moves), ratified: false };
   } catch (error) {
@@ -106,4 +107,45 @@ export async function guidedMove(
     log(`decider ${error.message}, ratifying the head`);
     return { uci: offeredMove(head, choice.moves), ratified: true };
   }
+}
+
+/** The Shortlist's other spelling of each Move: its SAN, as `offeredMove` would
+ *  read one, against the UCI it is the same Move as.
+ *
+ * `prompt.ts` shows both — `Move g1f3, written Nf3.` — and then asks for one of
+ * the moves above "copied exactly as it is written", so a model that answers
+ * `Nf3` has copied something that was written. Before this, the UCI list was the
+ * only thing `answer` would accept and a SAN reply spent the corrections and
+ * ratified the head: the LLM's actual choice was thrown away and the Move played
+ * was whatever the loop landed on, which is the one outcome ADR-0015 measures.
+ *
+ * **Not a translation and not a parse.** The SAN is read off the same
+ * `Shortlisted` the UCI came off, so this maps a name the Search itself gave the
+ * Move onto that Move and nothing else. No SAN is computed here, which is
+ * ADR-0016's line: `chess.js` does not get a say in what the LLM chose.
+ *
+ * **A spelling that could mean two things is left out**, because a Shortlist is
+ * the one place where lowercasing can collide — `Bxc3` and `bxc3` are both
+ * `bxc3` once cased, and both can be Shortlisted in the same Position. An
+ * omitted spelling is merely unusable, which is a correction and then a
+ * ratification; a guessed one puts a Move on the board that nothing chose
+ * (`offered.ts`).
+ */
+function spellings(offered: readonly Shortlisted[]): ReadonlyMap<string, string> {
+  const named = offered.map((move) => ({
+    uci: move.uci.trim().toLowerCase(),
+    san: move.san.trim().toLowerCase(),
+  }));
+  const taken = new Set(named.map((move) => move.uci));
+  const times = new Map<string, number>();
+  for (const { san } of named) times.set(san, (times.get(san) ?? 0) + 1);
+
+  const spelt = new Map<string, string>();
+  for (const { uci, san } of named) {
+    // Empty, already a UCI on this Shortlist, or shared with another candidate:
+    // all three are names that do not pick out one Move.
+    if (san === "" || taken.has(san) || times.get(san) !== 1) continue;
+    spelt.set(san, uci);
+  }
+  return spelt;
 }

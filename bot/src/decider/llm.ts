@@ -134,18 +134,32 @@ export function llmDecider(config: LlmConfig): Decider {
  * The rejected reply goes into the conversation as the model's own turn,
  * because a correction with nothing to correct reads as a fresh question and
  * gets the same answer back.
+ *
+ * **`spellings` is not a repair.** A Decider whose prompt shows a Move twice —
+ * `guided.ts` shows `Move g1f3, written Nf3.` — has offered the model two names
+ * for one Move, and a model that copies either has done as it was asked. So the
+ * caller says which other spellings it put in front of the model and which Move
+ * each one is; a reply naming one of them is a hit, not a near-miss repaired on
+ * the model's behalf. Nothing is inferred here: an alternative the caller did
+ * not list is as unusable as it ever was, and the correction still quotes
+ * `offered` alone, so what the model is told to copy stays one notation.
  */
 export async function answer(
   offered: readonly string[],
   asked: string,
   ask: (messages: Message[]) => Promise<string>,
+  spellings: ReadonlyMap<string, string> = new Map(),
 ): Promise<string> {
   const messages: Message[] = [{ role: "user", content: asked }];
+  // What counts as naming a Move, which is not the same list as what a
+  // correction quotes back: the alternatives are accepted and never suggested.
+  const named = [...offered, ...spellings.keys()];
 
   for (let correction = 0; ; correction += 1) {
     const reply = await ask(messages);
     try {
-      return moveFrom(reply, offered);
+      const move = moveFrom(reply, named);
+      return spellings.get(move) ?? move;
     } catch (error) {
       // Only an unusable reply is worth correcting. Anything else is the
       // gateway or a premise, and saying "that is not a legal move" to a 500
