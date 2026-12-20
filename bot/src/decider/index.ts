@@ -67,8 +67,11 @@ export function deciderFrom(decider: DeciderConfig, setting: Setting): Decider {
       return oracleDecider(setting);
     case "search":
       return searchDecider(setting);
+    // Also `setting`: in an Assessment its Positions are unrelated, so each one
+    // is a new game to the engine rather than a transposition table carried over
+    // from whichever Position happened to precede it (ADR-0021).
     case "stockfish":
-      return stockfishDecider(decider);
+      return stockfishDecider(decider, setting);
   }
 }
 

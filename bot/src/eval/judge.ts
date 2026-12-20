@@ -24,6 +24,7 @@ import { ENGINE_FILE, Engine, enginePath } from "../engine.ts";
 import { log } from "../log.ts";
 import { type Value, scoreFrom } from "./cost.ts";
 import type { JudgeSpec } from "./suite.ts";
+import { type Verdict, type Verdicts, verdictsFor } from "./verdicts.ts";
 
 /** `Skill Level` 20: a Judge grades at full strength or it is grading at the
  *  strength of the thing it is grading. */
@@ -42,19 +43,13 @@ const DEPTH = 16;
  *  process in trouble rather than one thinking. */
 const SEARCH_MS = 120_000;
 
-/** What the Judge says about one Position. */
-export type Verdict = {
-  /** The best **Move** from here, as UCI, or `null` in a Position that has
-   *  none.
-   *
-   * `null` is an ordinary answer and not a malfunction: the Judge is asked
-   * about the Position a chosen Move *led to*, and a Move that was mate leads
-   * to one where nobody has a Move. A **Suite** entry is never such a Position
-   * — the loader refuses anything with fewer than two legal Moves. */
-  best: string | null;
-  /** What the Position is worth, from the side to move. */
-  value: Value;
-};
+/** What the Judge says about one Position.
+ *
+ * **Defined by `verdicts.ts` and re-exported here**, because the cache made a
+ * **Verdict** a thing that is stored rather than only returned. Every caller
+ * still imports it from the Judge, which is what gives one.
+ */
+export type { Verdict };
 
 /** Which Judge this is, for a Suite file and an Assessment's provenance. Both
  *  record it so a cached verdict can never be read as some other Judge's. */
@@ -65,12 +60,21 @@ export const JUDGE: JudgeSpec = { engine: ENGINE_FILE, depth: DEPTH, skill: SKIL
 export async function startJudge(): Promise<Judge> {
   const engine = new Engine(enginePath());
   await engine.handshake(SKILL);
-  log(`judge ready at skill ${SKILL}, searching to depth ${DEPTH}`);
-  return new Judge(engine);
+  // Memoised per process, so a bench Judge and an Oracle's Judge in the same
+  // process share one map and one pending file (`verdicts.ts`).
+  const verdicts = verdictsFor(JUDGE);
+  log(
+    `judge ready at skill ${SKILL}, searching to depth ${DEPTH}, ` +
+      `${verdicts.loaded} verdicts already cached`,
+  );
+  return new Judge(engine, verdicts);
 }
 
 export class Judge {
-  constructor(private readonly engine: Engine) {}
+  constructor(
+    private readonly engine: Engine,
+    private readonly verdicts: Verdicts,
+  ) {}
 
   /** What one Position is worth, and the best Move in it.
    *
@@ -83,6 +87,12 @@ export class Judge {
    * not a Judge.
    */
   async value(position: string): Promise<Verdict> {
+    // **A cached Verdict is not an approximation of this search; it is this
+    // search's answer** — the key pins the engine build, its depth and its skill,
+    // so the only thing a hit skips is the seconds (ADR-0022).
+    const known = this.verdicts.got(position);
+    if (known !== undefined) return known;
+
     this.engine.send("ucinewgame");
     await this.engine.ready();
 
@@ -104,7 +114,9 @@ export class Judge {
       // result and not something to grade against: the instrument is broken.
       throw new Error(`judge searched ${position} and reported no score`);
     }
-    return { best: answer.move, value: latest };
+    const verdict: Verdict = { best: answer.move, value: latest };
+    this.verdicts.keep(position, verdict);
+    return verdict;
   }
 
   /** Stop the process. The Assessment is over, one way or another. */

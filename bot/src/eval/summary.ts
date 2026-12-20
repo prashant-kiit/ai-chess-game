@@ -32,6 +32,10 @@ export type Provenance = {
   sha: string;
   /** Which `chess.js` generated the **Moves** the Decider chose from. */
   chessJs: string;
+  /** How many **Shards** made it. `1` is one process over the whole **Suite**;
+   *  more than one means the Assessment measures no latency, which is why the
+   *  number is recorded rather than inferred from a missing median (ADR-0021). */
+  shards: number;
   /** When the Assessment started, ISO-8601. */
   startedAt: string;
   /** Which config block `PART=` named. Not a **Part** in the glossary's sense:
@@ -64,6 +68,7 @@ export function summaryOf(provenance: Provenance, metrics: Metrics): string {
       ["skill", provenance.skill === null ? "—" : String(provenance.skill)],
       ["judge", provenance.judge],
       ["config block", `PART=${provenance.part}`],
+      ["shards", String(provenance.shards)],
       ["repo", `\`${provenance.sha}\``],
       ["chess.js", provenance.chessJs],
       ["started", provenance.startedAt],
@@ -78,7 +83,10 @@ export function summaryOf(provenance: Provenance, metrics: Metrics): string {
       [`blunder rate (cost > ${BLUNDER_CP})`, percent(metrics.blunderRate)],
       ["unusable rate", percent(metrics.unusableRate)],
       ["transient rate", percent(metrics.transientRate)],
-      ["median latency", metrics.medianLatencyMs === null ? "—" : `${Math.round(metrics.medianLatencyMs)} ms`],
+      [
+        "median latency",
+        metrics.medianLatencyMs === null ? "—" : `${Math.round(metrics.medianLatencyMs)} ms`,
+      ],
       ["top-1 match (secondary)", percent(metrics.top1)],
     ]),
     "",
@@ -87,6 +95,18 @@ export function summaryOf(provenance: Provenance, metrics: Metrics): string {
     "are over all of them, because an answer that was not a Move is a thing the",
     "Decider did and not a Position that went missing.",
     "",
+    ...(metrics.medianLatencyMs === null
+      ? [
+          "**Median latency is `—` on purpose.** This Assessment did not measure",
+          "it: either it ran in more than one **Shard**, whose processes competed",
+          "for the same cores, or its **Decider** was the **Oracle**, whose ask is",
+          "several **Judge** searches and never a chooser thinking. Every row still",
+          "carries its own `latencyMs` — it is what that ask took — but a median",
+          "over them would describe the contention (ADR-0021). For a latency",
+          "number, run one Shard.",
+          "",
+        ]
+      : []),
     "**Top-1 match is secondary on purpose.** Many Positions have several",
     "near-equal best **Moves**, so a Decider can post a **Cost** of zero while",
     "matching nothing, and reading the match rate as the headline would call that",

@@ -6,10 +6,14 @@
  * server: it builds a `Choice` itself with `choiceFrom` and calls
  * `Decider.move()` (`.scratch/eval-harness/spec.md#it-is-a-bench-not-a-bot`).
  *
- * **Strictly sequential**: one Judge process, one Decider, one ask at a time.
- * Concurrency would cut the wall time and ruin the latency metric — an Ollama
- * serving four sequences at once reports a number about the queue, not about the
- * model. An hour is acceptable for something run on purpose and never in CI.
+ * **Strictly sequential inside one process**: one Judge, one Decider, one ask at
+ * a time. Concurrency here would ruin the latency metric — an Ollama serving
+ * four sequences at once reports a number about the queue, not about the model —
+ * and the single-waiter `Engine` would need a queue it is defined without.
+ *
+ * Wall time is bought outside this file instead, by **Shards**: `main.ts` runs
+ * several processes over strided slices of one Suite, and the Assessment they
+ * make together reports no latency for exactly the reason above (ADR-0021).
  */
 
 import { performance } from "node:perf_hooks";
@@ -28,7 +32,11 @@ import type { Loaded, Position } from "./suite.ts";
 /** Nothing has been refused, because there is no server to refuse anything. */
 const REFUSED: ReadonlySet<string> = new Set();
 
-/** Run the Assessment, appending a row per Position as it goes.
+/** Run one process's share of the Assessment, appending a row per **Position**
+ *  as it goes.
+ *
+ * `indices` is which of the Suite's Positions this process has — all of them in
+ * a one-Shard run, every `n`th in a sharded one.
  *
  * Answers the rows it wrote. It throws only for the two things that are the
  * instrument breaking rather than a finding — a **Judge** that died and a Suite
@@ -40,16 +48,26 @@ export async function assess(
   decider: Decider,
   judge: Judge,
   rowsPath: string,
+  indices: readonly number[],
 ): Promise<Row[]> {
   const rows: Row[] = [];
 
-  for (const [index, position] of suite.positions.entries()) {
+  for (const [at, index] of indices.entries()) {
+    // **The Suite's own index and not this process's.** A **Shard** holds a
+    // strided slice, so its third Position may be the Suite's 17th, and
+    // `comparisonOf` pairs two Assessments by `row.index` — a Shard numbering
+    // its rows from zero would pair Positions that are not the same Position.
+    const position = suite.positions[index];
+    if (position === undefined) {
+      throw new Fatal(`position ${index} is not in suite ${suite.suite.name}`);
+    }
+
     const row = await assessOne(index, position, decider, judge);
     appendRow(rowsPath, row);
     rows.push(row);
 
     log(
-      `${index + 1}/${suite.positions.length} ${position.own} ` +
+      `${at + 1}/${indices.length} (position ${index}) ${position.own} ` +
         (row.failure === null
           ? `chose ${row.chosen} (best ${row.best}), cost ${row.cost} in ${Math.round(row.latencyMs)}ms` +
             shortlistNote(row)

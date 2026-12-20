@@ -233,3 +233,7 @@ infra/*.tfvars
 infra/crash.log
 research.md
 tasks.md
+# A Shard appends the Verdicts it searched to a pending file of its own, and
+# the parent folds them into the tracked cache when the run ends (ADR-0022).
+# A pending file that outlives a crash is folded in by the next run.
+bot/eval/verdicts/.pending-*

@@ -16,7 +16,7 @@
     "chess.js": "^1.4.0",
     "playwright": "^1.57.0",
     "search": "file:../search",
-    "stockfish": "^19.0.2",
+    "stockfish": "19.0.2",
     "tsx": "^4.21.0"
   },
   "devDependencies": {

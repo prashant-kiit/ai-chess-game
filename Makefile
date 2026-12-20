@@ -92,6 +92,10 @@ PART ?= candidate
 # DECIDER block an Assessment reads, and a second EVAL_* block would be a second
 # source of truth — see `.scratch/eval-harness/spec.md#running-it`.
 SUITE ?= main
+# How many **Shards** `make assess` cuts the Suite into: one process each, over
+# strided slices, writing one Assessment between them. 1 is one process over the
+# whole Suite, which is the only way to measure latency — see ADR-0021.
+SHARDS ?= 1
 # Recursive, so a `PART=` on the command line is the one that gets upcased.
 PART_UPPER = $(shell echo $(PART) | tr a-z A-Z)
 BOT_PID = $(BOT_DIR)/.run/$(PART).pid
@@ -205,8 +209,13 @@ bot-login-guided: bot-deps ## Run the Bot with the Search shortlisting and an LL
 #
 # It measures a Decider and never a Bot. `make bot-login` is still the only
 # thing that says a Decider works through the UI.
+#
+# `SHARDS=8` cuts the Suite into eight Shards, one process each, and is how an
+# 800-Position Suite stops being an afternoon. The Assessment it writes measures
+# no latency, because the eight processes compete for the same cores — so a
+# latency number still comes from `SHARDS=1` (ADR-0021).
 assess: bot-modules ## Put a Part's Decider through a Suite and write an Assessment
-	cd $(BOT_DIR) && BOT_PART=$(PART) npm run --silent assess -- $(SUITE)
+	cd $(BOT_DIR) && BOT_PART=$(PART) npm run --silent assess -- $(SUITE) --shards $(SHARDS)
 
 # Two Assessments in, one verdict out, and it declines rather than caveats: two
 # over different Suites get a refusal and no numbers at all, and two whose 95%

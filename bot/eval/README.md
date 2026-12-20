@@ -5,7 +5,8 @@
 | Path | Contents |
 | --- | --- |
 | `suites/<name>.json` | one **Suite**: the fixed **Positions**, each with the **Judge**'s cached verdict |
-| `results/<stamp>-<decider>/` | one **Assessment**: `rows.jsonl` and `summary.md` |
+| `results/<stamp>-<decider>/` | one **Assessment**: `rows.jsonl` and `summary.md`, or `rows.<i>.jsonl` per **Shard** |
+| `verdicts/<judge>.jsonl` | every **Verdict** this **Judge** has given, reused by every Assessment after |
 
 Tracked on purpose, and `.scratch/` was not an option: it is gitignored, a Suite
 has to be tracked or two people cannot run the same one, and Assessments have to
@@ -31,6 +32,31 @@ The file records its own source and sampling rule, and both are inside the hash.
 As built, no cached verdict is a mate and the Judge scores every Position within
 ±495 centipawns, with a median of 45 — these are Positions with something to
 choose in, which is the whole point of the filters.
+
+## `verdicts/`, what the Judge already knows
+
+One file per **Judge**, named for the Judge — `stockfish-19-lite-single-d16-s20-v19.0.2.jsonl`
+— holding one line per **Position** it has valued
+([ADR-0022](../../docs/adr/0022-the-judges-verdicts-are-cached-across-assessments.md)).
+Every **Assessment** reads it, `build-suite` reads it, and so does the `oracle`
+**Decider**'s own Judge, which is the one that gains most: it values every
+**Shortlisted** Move of every Position, so its second Assessment is nearly free.
+
+**The filename is the key.** Engine build, depth, skill and the `stockfish`
+release, because `ENGINE_FILE` names a file and not a build — a different release
+can put a different search behind the same name, which is invisible everywhere a
+Judge is recorded by that name. `package.json` pins the version exactly for the
+same reason. A new Judge starts a new file rather than mixing with the old one.
+
+**It changes no number.** A cached Verdict is the answer the search would have
+given, not an approximation of it — the key is what makes that true.
+
+Tracked, so the first run pays for everyone, exactly as a **Suite**'s own cached
+verdicts are. Derived, so `rm -rf verdicts/` costs only time. A **Shard** appends
+its misses to a `.pending-*` file of its own and the parent folds them in when
+the run ends, so the tracked file has one writer, ever; a pending file left by a
+crash is folded in by the next run. A line that will not parse is refused rather
+than skipped, and the message says to delete the file.
 
 ## Building another one
 
@@ -90,6 +116,13 @@ Resolution improves with the square root of the count: four times the Positions
 halves the interval, and one run's own interval went from ±9.6 cp on `main` to
 ±4.9 cp here. **Use this one for comparing two Deciders**; `main` is kept for
 every number already recorded against it.
+
+Four times the Positions is also four times the wall time, which is what
+`make assess SHARDS=8` and the **Verdict** cache above are for
+([ADR-0021](../../docs/adr/0021-an-assessment-may-be-sharded-and-a-sharded-one-measures-no-latency.md)).
+Shards are **strided** — every `n`th Position — and not contiguous, because a
+Suite is assembled as all the White-to-move Positions and then all the Black: a
+contiguous eighth of `main-800` would be 100 Positions of one **Colour**.
 
 **Rapid rounds hide inside classical tournaments.** A Lichess broadcast whose
 tour is `fideTC: standard` can still carry rapid or blitz tiebreak rounds, which

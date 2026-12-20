@@ -185,6 +185,10 @@ _Avoid_: test set, dataset, benchmark, corpus, positions file
 An **Engine** consulted to say what a **Position** is worth, never to choose a **Bot**'s **Move**. That is the whole of what separates it from a **Decider**: a Judge is asked what something is worth and answers a number, and a **Game** never asks it anything. The one place a Judge's number reaches a board is an **Oracle**, which is a Decider that chooses by it and is refused outside an **Assessment** for exactly that reason — the Judge still only values, and what chooses is the Oracle. How strong it is and how deep it searches belong to the Judge and not to the run — a Judge that varied would make two Assessments incomparable, which is the one thing it exists to prevent.
 _Avoid_: reference, evaluator, ground truth, scorer — *reference* is already excluded by **Baseline**, and a Judge is not one. *Oracle* is not a synonym and is its own term below: a Judge values, an Oracle chooses by those values.
 
+**Verdict**:
+What a **Judge** says one **Position** is worth, together with the best **Move** in it. A Verdict belongs to the Judge that gave it and to no other — two Judges are two Verdicts about the same Position — so one is only ever reused where the Judge is known to be the same.
+_Avoid_: score, rating, opinion, evaluation, judgement — an **Evaluation** is what a **Search** believes and never leaves it, and a **Cost** is what two Verdicts produce.
+
 **Cost**:
 How much worse a chosen **Move** left a **Position** than the best **Move** would have, as a **Judge** values both from the chooser's own **Colour**. The best Move costs nothing and no Cost is negative. Centipawns are how a Cost is written down, never what it is — `cp` for one Cost and `acpl` for a mean, named after the unit the way `fen` and `uci` are named after their notations.
 _Avoid_: loss, error, regret, delta, eval drop, centipawn loss — the last names the encoding, not the concept.
@@ -196,3 +200,7 @@ _Avoid_: ground truth, upper bound, perfect play, cheating decider, best case �
 **Assessment**:
 One pass of one **Decider** over one **Suite**, together with everything needed to know what was measured: which Suite, which **Judge**, and how the Decider was configured. An Assessment says how well a Decider chose and never how a **Game** ended — it contains no Games, no **Players** and no **Results**.
 _Avoid_: evaluation, eval, run, benchmark, score, report card — a *run* is already a **Bot** process, and a *score* is excluded by **Result**.
+
+**Shard**:
+A slice of a **Suite**, taken by one process so that several may work through the Suite at once. Shards are a property of how an **Assessment** was produced and not of what it measured: they are never compared with each other, and an Assessment is one Assessment however many Shards made it. More than one Shard means the Assessment measures no latency, because the processes compete.
+_Avoid_: split, chunk, batch, partition, worker, slice, job

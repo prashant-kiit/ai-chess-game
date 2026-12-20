@@ -29,7 +29,7 @@ import { Engine, enginePath } from "../engine.ts";
 import { log, messageOf } from "../log.ts";
 import { Transient, Unusable } from "./failures.ts";
 import { offeredMove } from "./offered.ts";
-import type { Choice, Decider } from "./types.ts";
+import type { Choice, Decider, Setting } from "./types.ts";
 import { bestmoveFrom } from "./uci.ts";
 
 /** How deep to search, every Move.
@@ -49,7 +49,7 @@ const DEPTH = 8;
 
 type StockfishConfig = Extract<DeciderConfig, { kind: "stockfish" }>;
 
-export function stockfishDecider(config: StockfishConfig): Decider {
+export function stockfishDecider(config: StockfishConfig, setting: Setting): Decider {
   // One engine per run, built on the first Move and reused. One process per
   // Move would pay the NNUE load on every Turn.
   let engine: GameEngine | null = null;
@@ -58,7 +58,7 @@ export function stockfishDecider(config: StockfishConfig): Decider {
     name: `stockfish (skill ${config.skill})`,
 
     async move(choice) {
-      engine ??= await start(config.skill);
+      engine ??= await start(config.skill, setting);
 
       try {
         return await ask(engine, choice, config.timeoutMs);
@@ -89,6 +89,25 @@ class GameEngine extends Engine {
    *  `beginGameIfNew`. */
   private fullmove = 0;
 
+  /** Whether consecutive **Positions** are related at all.
+   *
+   * **They are not, in an Assessment**, and the fullmove rule below is exactly
+   * the rule a **Judge** rejects for that reason: a **Suite**'s numbers jump
+   * around, so it fires on roughly half the Positions for no reason anybody
+   * chose, and the transposition table carries across unrelated Positions the
+   * rest of the time. That was measurable and not theoretical — the same
+   * Assessment of `main`'s first forty Positions scored `acpl` 8.8 in one
+   * process and 5.7 across eight, because **Shards** change which Positions
+   * share a table (ADR-0021). An Assessment is now one `ucinewgame` per
+   * Position, like the Judge, and a **Game** keeps the rule it was written for.
+   */
+  constructor(
+    path: string,
+    private readonly related: boolean,
+  ) {
+    super(path);
+  }
+
   /** Tell the engine a different **Game** has started, when it has.
    *
    * There is no move history to compare — the app renders no move list, and
@@ -103,7 +122,7 @@ class GameEngine extends Engine {
    */
   async beginGameIfNew(position: string): Promise<void> {
     const fullmove = fullmoveOf(position);
-    if (fullmove > this.fullmove) {
+    if (this.related && fullmove > this.fullmove) {
       this.fullmove = fullmove;
       return;
     }
@@ -135,8 +154,8 @@ async function ask(engine: GameEngine, choice: Choice, timeoutMs: number): Promi
  * the whole sequence at once produces nothing at all — the engine answers
  * `uciok` and `readyok` precisely so a caller knows when it may continue.
  */
-async function start(skill: number): Promise<GameEngine> {
-  const engine = new GameEngine(enginePath());
+async function start(skill: number, setting: Setting): Promise<GameEngine> {
+  const engine = new GameEngine(enginePath(), setting === "game");
 
   await engine.handshake(skill);
   log(`engine ready at skill ${skill}, searching to depth ${DEPTH}`);

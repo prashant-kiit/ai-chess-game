@@ -410,6 +410,7 @@ name. The local model was added that way and changed no TypeScript.
 make assess                     # the Candidate's Decider, as .env configures it
 make assess PART=baseline       # the Baseline's — Stockfish by default
 make assess SUITE=main          # which Suite; `main` by default
+make assess SHARDS=8            # eight processes over one Suite; 1 by default
 ```
 
 A **Decider** is put through a **Suite** of fixed **Positions**, a **Judge** says
@@ -521,14 +522,57 @@ every later comparison has to clear. Both Deciders are non-deterministic:
 There is deliberately no `REPEATS` flag — if that wobble swamps the interval, the
 answer is a larger Suite, not repeats of a small one.
 
-### It takes about an hour, on purpose
+### Sharding it, and what that costs
 
-Strictly sequential: one Judge process, one Decider, one ask at a time. 200
-Positions at ~20s for a local 3B model is over an hour, and the Judge's search
-adds to it. Concurrency would cut that and ruin the latency metric — an Ollama
-serving four sequences at once reports a number about the queue, not about the
-model. This is run on purpose and never in CI. If the hour becomes the problem,
-the answer is a smaller Suite under a new name.
+One process is strictly sequential: one Judge, one Decider, one ask at a time.
+200 Positions at ~20s for a local 3B model is over an hour, `main-800` is four
+times that, and the Judge's depth-16 search adds to both.
+
+`SHARDS=8` cuts the **Suite** into eight **Shards** — one process each, over
+every eighth Position — and they write one **Assessment** between them.
+`SHARDS=1` is the default and is the single process this always was.
+
+**A sharded Assessment measures no latency.** Eight `search` processes compete
+for the same cores, so `median latency` is `—` in the summary rather than a
+number about the contention; every row keeps its own `latencyMs` either way, and
+the provenance records the Shard count
+([ADR-0021](../docs/adr/0021-an-assessment-may-be-sharded-and-a-sharded-one-measures-no-latency.md)).
+For a latency number, run one Shard. The `oracle` Decider reports `—` whatever
+the Shard count: its ask is several Judge searches and never a chooser thinking.
+
+**A Shard count changes nothing but the wall time.** It cannot, for a Decider
+that carries no state between **Positions**, and the one that did — `stockfish`,
+whose engine kept a transposition table across them — now starts a new game on
+every Position of an Assessment, as the **Judge** always has. That moved its
+numbers once: an `acpl` recorded against `stockfish` before this change is not
+comparable to one after it.
+
+**Strided and not contiguous**, because `eval/README.md`'s Suites are assembled
+as all the White-to-move Positions and then all the Black: contiguous Shards
+would each be one **Colour**.
+
+**A Shard that dies means no `summary.md`.** The surviving `rows.<i>.jsonl` stay
+on disk, the run exits non-zero naming the Shard, and nothing resumes — a mean
+over the Positions that finished has a denominator nobody chose. A re-run is a
+re-run.
+
+### The Judge remembers
+
+Every **Verdict** the Judge gives is cached under `eval/verdicts/`, keyed by the
+Judge itself — engine build, depth, skill and the `stockfish` release, all in the
+filename — and reused by every later Assessment, by `build-suite`, and by the
+`oracle` Decider's own Judge
+([ADR-0022](../docs/adr/0022-the-judges-verdicts-are-cached-across-assessments.md)).
+A second Assessment of one Decider over one Suite is then nearly free of Judge
+time, and two Deciders over the same Suite share the Positions they agree on.
+
+It changes no number. A cached Verdict is not an approximation of the search that
+would have produced it: the key pins the build, so the only thing a hit skips is
+the seconds. `stockfish` is pinned to an exact version in `package.json` for that
+reason — a range can put a different search behind the same filename.
+
+The cache is tracked, derived, and safe to delete: `rm -rf bot/eval/verdicts` and
+the next run searches again.
 
 ## Adding a Part
 

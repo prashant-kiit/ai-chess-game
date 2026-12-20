@@ -35,6 +35,32 @@ import { messageOf } from "./log.ts";
  */
 export const ENGINE_FILE = "stockfish-19-lite-single.js";
 
+/** Which `stockfish` the file above came out of, read off the installed
+ *  package.
+ *
+ * **`ENGINE_FILE` names a file and not a build.** A different release can put a
+ * different search behind the same filename, which is invisible everywhere a
+ * **Judge** is recorded by that name — so the version goes in the **Verdict**
+ * cache's key, and `package.json` pins it exactly rather than by a range
+ * (ADR-0022).
+ */
+export const ENGINE_VERSION: string = engineVersion();
+
+function engineVersion(): string {
+  const require = createRequire(import.meta.url);
+  try {
+    return (require("stockfish/package.json") as { version: string }).version;
+  } catch (error) {
+    // The same `Fatal` `enginePath` raises, and for the same reason: an engine
+    // the harness cannot identify is an operator premise that turned out to be
+    // wrong, and a cached Verdict keyed on "unknown" is one that outlives the
+    // build that produced it.
+    throw new Fatal(
+      `cannot read the stockfish package version (${messageOf(error)}) — run cd bot && npm install`,
+    );
+  }
+}
+
 /** How long the handshake gets, separately from a search. A process that has
  *  not said `uciok` in this long has not started. */
 const HANDSHAKE_MS = 20_000;

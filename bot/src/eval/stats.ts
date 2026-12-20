@@ -62,7 +62,12 @@ export type Metrics = {
   transientRate: number | null;
   /** How long one ask took, over the asks that produced a Move. A `Transient`
    *  is usually a timeout, so its latency is `<PART>_BOT_DECIDER_TIMEOUT_MS`
-   *  read back rather than anything about the model. */
+   *  read back rather than anything about the model.
+   *
+   * **`null` when the Assessment did not measure latency** — more than one
+   * **Shard**, or the **Oracle** — and not merely when no Position answered. The
+   * rows keep their own `latencyMs` either way: it is still what that ask took
+   * (ADR-0021). */
   medianLatencyMs: number | null;
   /** How often the chosen Move was the Judge's best. **Secondary**: many
    *  Positions have several near-equal best Moves, so a Decider can post a Cost
@@ -110,8 +115,15 @@ export type ShortlistFigures = {
   headAcpl: number | null;
 };
 
-/** The six metrics over one Assessment's rows. */
-export function metricsOf(rows: readonly Row[]): Metrics {
+/** The six metrics over one Assessment's rows.
+ *
+ * `measuresLatency` is false for an Assessment whose processes competed, or
+ * whose **Decider** was the Oracle; the median is then `null` and `summary.ts`
+ * prints `—`, because a caveat printed under a number is read as a number
+ * (ADR-0021). It defaults true so that `compare.ts`, which recomputes metrics
+ * from two directories and prints no latency at all, is unchanged.
+ */
+export function metricsOf(rows: readonly Row[], measuresLatency = true): Metrics {
   const answered = rows.filter(isAnswered);
   const costs = answered.map((row) => row.cost);
 
@@ -124,7 +136,7 @@ export function metricsOf(rows: readonly Row[]): Metrics {
     blunderRate: shareOf(costs.filter((cost) => cost > BLUNDER_CP).length, costs.length),
     unusableRate: shareOf(rows.filter((row) => row.failure === "unusable").length, rows.length),
     transientRate: shareOf(rows.filter((row) => row.failure === "transient").length, rows.length),
-    medianLatencyMs: medianOf(answered.map((row) => row.latencyMs)),
+    medianLatencyMs: measuresLatency ? medianOf(answered.map((row) => row.latencyMs)) : null,
     top1: shareOf(answered.filter((row) => row.chosen === row.best).length, answered.length),
     shortlists: shortlistsOf(rows),
   };

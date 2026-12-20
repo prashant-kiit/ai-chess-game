@@ -30,6 +30,7 @@ import { centipawnsOf, MATE_CP } from "./cost.ts";
 import { JUDGE, type Judge, startJudge } from "./judge.ts";
 import { seeded } from "./random.ts";
 import { LEAST_MOVES, type Entry, type Suite, sideField } from "./suite.ts";
+import { fold } from "./verdicts.ts";
 
 /** How many Positions a Suite holds unless `--count` says otherwise.
  *
@@ -147,6 +148,11 @@ async function main(): Promise<void> {
     }
   } finally {
     judge.stop();
+    // **The same cache the bench reads** (ADR-0022). A build searches hundreds
+    // of candidates at the Judge's own depth, so a Suite rebuilt after a filter
+    // change re-searches only what it has not seen — and every Position that
+    // survives into the Suite is one the bench will be asked about again.
+    fold(JUDGE);
   }
 
   const positions = [...kept.w, ...kept.b];
