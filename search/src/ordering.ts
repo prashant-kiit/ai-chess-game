@@ -25,7 +25,6 @@
  */
 
 import type { Board } from "./board.ts";
-import { VALUES } from "./evaluate.ts";
 import { FLAG_EN_PASSANT, NO_MOVE, fromOf, isCapture, isQuiet, promotionOf, toOf } from "./move.ts";
 import {
   BISHOP,
@@ -46,6 +45,21 @@ import {
   piece,
   typeOf,
 } from "./pieces.ts";
+
+/** What a piece is worth, by type — for **ordering** captures and nothing else.
+ *
+ * It lived in `evaluate.ts` until the learned **Evaluation** replaced the
+ * hand-written one ([ADR-0020](../../docs/adr/0020-the-evaluation-is-learned-and-not-written.md)),
+ * and it did not go with the tables, because MVV-LVA and the static exchange
+ * below need to know a Queen outranks a Pawn whatever scores the leaves. **It
+ * is not an Evaluation and no leaf node reads it**: these numbers decide the
+ * order Moves are tried in, which changes the depth reached and never the score
+ * returned — the property `ordering.test.ts` exists to assert.
+ *
+ * The King's is not a value — it is never captured — so it is zero.
+ */
+export const PIECE_VALUES = [0, 100, 320, 330, 500, 900, 0] as const;
+
 
 /** The bands. Far enough apart that no amount of history can lift a quiet Move
  *  past a killer, or a killer past a winning capture. */
@@ -205,8 +219,8 @@ export function see(board: Board, move: number): number {
 
   // A promotion both removes a pawn and puts a Queen on the square, which is
   // worth the difference whatever happens next.
-  const promotionGain = promotion === 0 ? 0 : (VALUES[promotion] ?? 0) - (VALUES[PAWN] ?? 0);
-  GAINS[0] = (VALUES[capturedType] ?? 0) + promotionGain;
+  const promotionGain = promotion === 0 ? 0 : (PIECE_VALUES[promotion] ?? 0) - (PIECE_VALUES[PAWN] ?? 0);
+  GAINS[0] = (PIECE_VALUES[capturedType] ?? 0) + promotionGain;
 
   // An en passant capture's victim is not on `to`, so it has to come off before
   // the scan, or a pawn that has just been captured goes on defending.
@@ -225,7 +239,7 @@ export function see(board: Board, move: number): number {
     // What the side to move stands to win if it stops here, from the other
     // side's point of view.
     GAINS[depth] =
-      (promotion === 0 || depth > 1 ? (VALUES[attackerType] ?? 0) : (VALUES[promotion] ?? 0)) -
+      (promotion === 0 || depth > 1 ? (PIECE_VALUES[attackerType] ?? 0) : (PIECE_VALUES[promotion] ?? 0)) -
       (GAINS[depth - 1] ?? 0);
 
     REMOVED_AT[removed] = attackerSquare;

@@ -61,8 +61,9 @@ const BUDGET_NODES = 2_000_000;
  * | --- | --- |
  * | `v1` | material and piece-square tables (written as `search (2M nodes)`) |
  * | `v2` | plus mobility, king safety and pawn structure — **−4.9 cp** over `main-800`, 95% interval −8.8 – −1.0 |
+ * | `v3` | the hand-written **Evaluation** replaced by a learned one — ChessAI4F's `nnue_full_h512.bin`, read by `search/src/nnue.ts` (`.scratch/nnue-evaluation/`) — **−16.8 cp** over `main-800`, 95% interval −21.6 – −11.7, at 5.2× the latency |
  */
-export const SEARCH_NAME = "2M nodes, v2";
+export const SEARCH_NAME = "2M nodes, v3";
 
 /** How long past its budget the worker gets before the Turn is `Transient`.
  *
@@ -78,13 +79,27 @@ const SLACK_MS = 5_000;
  * [ADR-0019](../../../docs/adr/0019-the-search-spends-nodes-and-never-the-clock.md)
  * — so the deadline for one is deliberately absurd: a twentieth of the slowest
  * rate ever measured here, so only a thread that has stopped searching can
- * reach it, never one that is merely searching slowly. With one budget
- * everywhere, every **Turn** now carries the same 45 seconds — 2M nodes at this
- * rate, plus `SLACK_MS` — which is a wedge detector and not a budget: the Search
- * stops itself at 2,000,000 nodes, so a Turn that reaches 45 seconds is a dead
- * thread, and tightening it would make a slow laptop look like a crash.
+ * reach it, never one that is merely searching slowly. It is a wedge detector
+ * and not a budget: the Search stops itself at 2,000,000 nodes.
+ *
+ * **The learned Evaluation moved it, and had to.** It was 50, a twelfth of the
+ * hand-written tables' 636 nodes/ms, which gave every **Turn** 45 seconds. The
+ * net runs at 122 nodes/ms, and 74 at the 99th percentile, so 50 was no longer
+ * absurd but merely close. It is a twentieth of *that* rate — the net's median —
+ * and so 5, which carries a Turn 405 seconds.
+ *
+ * **It is a twentieth of the normal rate and not of the worst one, which is the
+ * honest reading of "slowest" above.** Three of arm B's 800 Turns ran 65, 339
+ * and 915 seconds, the last of them at 2.2 nodes/ms, and 405 seconds does not
+ * cover that one
+ * (`.scratch/nnue-evaluation/issues/05-the-paired-comparison.md`). Covering it
+ * would mean a divisor of 0.11 and a five-hour deadline, which is not a wedge
+ * detector at all. A Turn that spends fifteen minutes on a budget the Search
+ * stops itself at *is* a sick machine, and `Transient` is the right thing to
+ * call it; what 50 was doing wrong was firing at rates the net reaches
+ * routinely.
  */
-const SLOWEST_NODES_PER_MS = 50;
+const SLOWEST_NODES_PER_MS = 5;
 
 /** One run's Search: a worker thread, a fixed budget and a history.
  *

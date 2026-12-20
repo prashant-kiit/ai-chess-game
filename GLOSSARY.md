@@ -65,6 +65,10 @@ _Avoid_: engine, minimax, AI, ranker, evaluator — an **Engine** chooses and a 
 The **Moves** a **Search** could not separate: every legal **Move** it values within a fixed margin of its best, up to a fixed count. Never empty, and in a **Position** with one sound Move it holds exactly that Move. A Shortlist says which Moves are worth choosing between and never which will be played.
 _Avoid_: candidates — **Candidate** is already a **Part**; also top moves, suggestions, options, multipv, principal variations.
 
+**Evaluation**:
+What a **Search** believes a **Position** is worth to the side to move, used only to order and cut its own search. An Evaluation never leaves the Search and never scores anything — that is the whole of what separates it from a **Judge**, whose number scores an **Assessment** and is never consulted inside a **Decider**. Whether it is written by hand or learned is the Search's own business and not a setting of the run.
+_Avoid_: eval, score, heuristic, cost function, evaluator, net — a **Cost** is what a **Judge**'s numbers produce and not what an Evaluation is, and *net* names one way of computing an Evaluation rather than the concept.
+
 **Ratified**:
 What a **Move** is when the LLM would not name a **Shortlisted** Move and the head of the **Shortlist** was played instead. It is not one **Decider** deferring to another — the **Search** has no opinion to defer to, it only cut the list — but it is close enough to it that the rate is reported in every **Assessment** rather than merely logged: a run whose LLM ratified half its Moves is mostly a **Search** playing, whatever its name says.
 _Avoid_: fallback, default, defer, failover — nothing here falls back to a second Decider.

@@ -35,7 +35,8 @@ is paid with perft.
 | `pieces.ts`, `move.ts` | what a piece, a square and a **Move** are, as numbers |
 | `board.ts` | the board: FEN both ways, `make`/`unmake`, legal move generation |
 | `perft.ts`, `positions.ts` | node counts per depth, and the published figures to check them against |
-| `evaluate.ts` | material and piece-square tables, and nothing else |
+| `nnue.ts`, `nets/` | the learned **Evaluation**: the `LCNNUE01` reader, the encoder, and the incremental first layer |
+| `evaluation.ts` | what a leaf node is worth, and the bound that keeps it from reading as a mate |
 | `ordering.ts` | the principal variation, static exchange, killers, history, counter-moves |
 | `search.ts` | iterative deepening alpha-beta with quiescence, and the cut |
 | `worker.ts`, `worker-entry.mjs` | the same Search on a worker thread, for a caller with an event loop to keep |

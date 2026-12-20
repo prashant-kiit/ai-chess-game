@@ -136,6 +136,24 @@ const ZOBRIST = (() => {
   return { pieces, castling, enPassant, side: next() };
 })();
 
+/** Something that keeps its own state in step with the board, told what
+ *  changed as it changes.
+ *
+ * **The board knows nothing about why.** It reports that a piece left or
+ * landed on a square and that a **Move** was made or taken back; what a
+ * listener does with that — an **Evaluation**'s accumulator (`nnue.ts`) — is
+ * none of its business. This is the hook ADR-0016's hot path can afford: three
+ * method calls per `make` and no allocation.
+ */
+export type Changes = {
+  /** A piece left (`added` false) or landed on (`added` true) a square. */
+  moved(piece: number, square: number, added: boolean): void;
+  /** A Move is about to be applied. Called before any `moved`. */
+  made(): void;
+  /** The last Move has been taken back. */
+  unmade(): void;
+};
+
 export class Board {
   /** The squares. 128 entries, half of them off the board — that is what makes
    *  `(sq & 0x88) === 0` a bounds check. */
@@ -158,6 +176,11 @@ export class Board {
    * every search. */
   private count = 0;
 
+  /** Told what changes, when anything is set. Nothing by default: perft and the
+   *  move generator's tests have no use for one, and neither does an
+   *  **Evaluation** rebuilt from the whole Board. */
+  changes: Changes | null = null;
+
   /** Played Moves, innermost last. */
   private readonly undos: Undo[] = [];
   /** The keys of the Positions *before* the root — the reconstructed move
@@ -168,6 +191,12 @@ export class Board {
   /** How deep the search currently is, in plies from the root. */
   get ply(): number {
     return this.undos.length;
+  }
+
+  /** How many pieces stand on the board, Kings included. Read by the
+   *  **Evaluation**, which picks an output head by it (`nnue.ts`). */
+  get pieceCount(): number {
+    return this.count;
   }
 
   /** Load a Position. Throws for a FEN that is not one, because every FEN this
@@ -349,6 +378,8 @@ export class Board {
       key: this.key,
     });
 
+    this.changes?.made();
+
     if (this.enPassant !== OFFBOARD) this.key ^= ZOBRIST.enPassant[fileOf(this.enPassant)] ?? 0;
     this.key ^= ZOBRIST.castling[this.castling] ?? 0;
 
@@ -359,8 +390,10 @@ export class Board {
       const victim = to + (us === WHITE ? -16 : 16);
       this.squares[victim] = EMPTY;
       this.key ^= ZOBRIST.pieces[captured]?.[victim] ?? 0;
+      this.changes?.moved(captured, victim, false);
     } else if (captured !== EMPTY) {
       this.key ^= ZOBRIST.pieces[captured]?.[to] ?? 0;
+      this.changes?.moved(captured, to, false);
     }
 
     const promotion = promotionOf(move);
@@ -369,6 +402,10 @@ export class Board {
     this.squares[to] = landing;
     this.key ^= ZOBRIST.pieces[moving]?.[from] ?? 0;
     this.key ^= ZOBRIST.pieces[landing]?.[to] ?? 0;
+    // A promotion is not two-off-two-on: what leaves `from` is a pawn and what
+    // lands on `to` is not.
+    this.changes?.moved(moving, from, false);
+    this.changes?.moved(landing, to, true);
 
     if (typeOf(moving) === KING) this.kings[us] = to;
 
@@ -382,6 +419,8 @@ export class Board {
       this.squares[rookTo] = rook;
       this.key ^= ZOBRIST.pieces[rook]?.[rookFrom] ?? 0;
       this.key ^= ZOBRIST.pieces[rook]?.[rookTo] ?? 0;
+      this.changes?.moved(rook, rookFrom, false);
+      this.changes?.moved(rook, rookTo, true);
     }
 
     this.castling &= (CASTLE_MASK[from] ?? 0) & (CASTLE_MASK[to] ?? 0);
@@ -402,6 +441,10 @@ export class Board {
   unmake(): void {
     const undo = this.undos.pop();
     if (undo === undefined) throw new Error("unmake with nothing to unmake");
+
+    // Before anything is restored: a listener keeps one state per ply and only
+    // has to forget this one, so it is told rather than replayed backwards.
+    this.changes?.unmade();
 
     const { move, captured } = undo;
     const from = fromOf(move);

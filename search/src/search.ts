@@ -12,14 +12,13 @@
  * thread (`worker.ts`) — but the core stays plain, so the tests and perft call
  * it directly with no threading in them.
  *
- * What is in v1 and nothing else: iterative deepening, quiescence through
- * captures, material and piece-square evaluation, and the move ordering in
- * `ordering.ts`. No transposition table beyond ordering, no null move, no
- * neural network, no opening book, no tablebase.
+ * Iterative deepening, quiescence through captures, the move ordering in
+ * `ordering.ts`, and an **Evaluation** it is handed rather than one it owns
+ * (`evaluation.ts`). No transposition table beyond ordering, no null move, no opening book, no tablebase.
  */
 
 import { Board, boardFrom } from "./board.ts";
-import { evaluate } from "./evaluate.ts";
+import { type Evaluation, evaluationOf } from "./evaluation.ts";
 import { NO_MOVE, isUci, uciOf } from "./move.ts";
 import { Ordering } from "./ordering.ts";
 import { lineOf, sanOf } from "./san.ts";
@@ -140,7 +139,7 @@ export function searchCounted(
 ): { shortlist: Shortlist; counters: Counters } {
   const board = boardFrom(position);
   if (history !== undefined && history.length > 0) board.setHistory(keysBefore(history, position));
-  const searcher = new Searcher(board, budget);
+  const searcher = new Searcher(board, budget, evaluationOf(board));
   const shortlist = searcher.run();
   return { shortlist, counters: searcher.counters() };
 }
@@ -155,7 +154,7 @@ export function searchCounted(
  */
 export function searchToDepth(position: string, depth: number, heuristics = true): Shortlist {
   const board = boardFrom(position);
-  return new Searcher(board, { nodes: Number.POSITIVE_INFINITY }, heuristics, depth).run();
+  return new Searcher(board, { nodes: Number.POSITIVE_INFINITY }, evaluationOf(board), heuristics, depth).run();
 }
 
 class Searcher {
@@ -179,6 +178,8 @@ class Searcher {
   constructor(
     private readonly board: Board,
     budget: Budget,
+    /** Chosen once, here, and never per node. */
+    private readonly evaluate: Evaluation,
     heuristics = true,
     private readonly maxDepth = MAX_PLY - 1,
   ) {
@@ -218,7 +219,7 @@ class Searcher {
     if (root.length === 1) {
       const only = root[0] ?? NO_MOVE;
       this.board.make(only);
-      const score = -evaluate(this.board);
+      const score = -this.evaluate(this.board);
       this.board.unmake();
 
       return {
@@ -390,7 +391,7 @@ class Searcher {
   private quiesce(alpha: number, beta: number, ply: number): number {
     this.qnodes += 1;
     if (this.countNode()) return 0;
-    if (ply >= MAX_PLY - 1) return evaluate(this.board);
+    if (ply >= MAX_PLY - 1) return this.evaluate(this.board);
 
     const moves = this.lists[ply] ?? [];
     moves.length = 0;
@@ -403,7 +404,7 @@ class Searcher {
     } else {
       // Stand pat: the side to move is not obliged to capture, so the quiet
       // evaluation is a floor under everything below.
-      best = evaluate(this.board);
+      best = this.evaluate(this.board);
       if (best >= beta) return best;
       if (best > alpha) alpha = best;
       this.board.captures(moves);

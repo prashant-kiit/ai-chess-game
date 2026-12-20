@@ -36,7 +36,10 @@ if (parentPort !== null) {
   const port = parentPort;
   port.on("message", (request: Request) => {
     try {
-      port.postMessage({ id: request.id, shortlist: search(request.position, request.budget, request.history) });
+      port.postMessage({
+        id: request.id,
+        shortlist: search(request.position, request.budget, request.history),
+      });
     } catch (error) {
       port.postMessage({
         id: request.id,
