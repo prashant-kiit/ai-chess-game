@@ -40,6 +40,30 @@ import type { Choice, Setting } from "./types.ts";
  */
 const BUDGET_NODES = 2_000_000;
 
+/** What the **Search** calls itself in a name, and the one place it is written.
+ *
+ * **The budget and the engine version, together.**
+ * [ADR-0019](../../../docs/adr/0019-the-search-spends-nodes-and-never-the-clock.md)
+ * chose a node budget so that a run's strength is reportable as the Decider's
+ * name alone, and put the node count in the name so a later change to it would
+ * be visible in old **Assessments**. A change to the *engine* at the same
+ * budget is that same problem wearing different clothes: same name, different
+ * player, and every past Assessment silently compared against it. So the
+ * version is in the name beside the count, and `search (2M nodes)` without one
+ * is `v1` — the Search as it stood before
+ * `.scratch/stronger-search/issues/07-the-evaluation.md`.
+ *
+ * **Bumped when the Search's strength changes, and never for a refactor.** The
+ * `repo` line in provenance already records a commit; nobody compares hashes,
+ * and the name is what gets read in a table.
+ *
+ * | | |
+ * | --- | --- |
+ * | `v1` | material and piece-square tables (written as `search (2M nodes)`) |
+ * | `v2` | plus mobility, king safety and pawn structure — **−4.9 cp** over `main-800`, 95% interval −8.8 – −1.0 |
+ */
+export const SEARCH_NAME = "2M nodes, v2";
+
 /** How long past its budget the worker gets before the Turn is `Transient`.
  *
  * The Search stops itself, so this fires only for a worker that is wedged or

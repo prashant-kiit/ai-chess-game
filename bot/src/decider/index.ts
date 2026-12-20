@@ -20,6 +20,7 @@
 import type { DeciderConfig } from "../config.ts";
 import { guidedDecider } from "./guided.ts";
 import { llmDecider } from "./llm.ts";
+import { oracleDecider } from "./oracle.ts";
 import { searchDecider } from "./search.ts";
 import { stockfishDecider } from "./stockfish.ts";
 import type { Decider, Setting } from "./types.ts";
@@ -28,6 +29,7 @@ import type { Decider, Setting } from "./types.ts";
 const KINDS: Record<DeciderConfig["kind"], true> = {
   guided: true,
   llm: true,
+  oracle: true,
   search: true,
   stockfish: true,
 };
@@ -59,6 +61,10 @@ export function deciderFrom(decider: DeciderConfig, setting: Setting): Decider {
       return guidedDecider(decider, setting);
     case "llm":
       return llmDecider(decider);
+    // Throws unless this is an Assessment: it chooses with the **Judge**, so it
+    // is a ceiling and not a player (`decider/oracle.ts`).
+    case "oracle":
+      return oracleDecider(setting);
     case "search":
       return searchDecider(setting);
     case "stockfish":

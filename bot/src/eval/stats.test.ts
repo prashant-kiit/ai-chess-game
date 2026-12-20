@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { Row } from "./rows.ts";
-import { type Side, comparisonOf, intervalOf, metricsOf } from "./stats.ts";
+import { type Side, comparisonOf, intervalOf, metricsOf, overlap } from "./stats.ts";
 
 /** A Position the Decider answered. */
 function answered(index: number, cost: number, latencyMs = 100, chosen = "e2e4"): Row {
@@ -125,55 +125,145 @@ test("an assessment where nothing was answered has no cost metrics, not zero one
 });
 
 /** One side of a comparison, with everything but the part under test held
- *  fixed. Two Assessments of one Suite unless a test says otherwise. */
-function side(label: string, acpl: number, low: number, high: number): Side {
-  return { label, suite: "main", suiteHash: "sha256:abc", acpl, interval: { low, high } };
+ *  fixed. Two Assessments of one Suite unless a test says otherwise, and the
+ *  Positions are numbered from zero in the order given.
+ *
+ * The Costs are the measurement and the mean is derived from them, which is the
+ * change this rule is: a `Side` cannot be built out of a mean any more, because
+ * a mean is not something two Assessments can be paired on. */
+function side(label: string, ...values: readonly number[]): Side {
+  return sideAt(label, new Map(values.map((cost, index) => [index, cost])));
 }
 
-test("overlapping intervals are not a real difference, whatever the means say", () => {
-  // 40 cp apart, and the tool still refuses: that gap is inside what two
-  // assessments of one unchanged decider differ by.
-  const verdict = comparisonOf(side("a", 60, 10, 110), side("b", 100, 50, 150));
+/** The same, for a `Side` whose Positions are not numbered from zero — a run
+ *  that answered some of the Suite and not the rest. */
+function sideAt(label: string, costs: ReadonlyMap<number, number>): Side {
+  const values = [...costs.values()];
+  return {
+    label,
+    suite: "main",
+    suiteHash: "sha256:abc",
+    acpl: values.reduce((total, value) => total + value, 0) / values.length,
+    interval: intervalOf(values),
+    costs,
+  };
+}
+
+test("a difference that does not hold up position by position is not real", () => {
+  // 40 cp apart on the means, and the tool still refuses: `b` is worse on two
+  // positions, better on two, and the per-position differences are all over the
+  // place. A mean difference that one position could flip is not a difference.
+  const verdict = comparisonOf(side("a", 0, 10, 300, 90), side("b", 200, 0, 20, 340));
 
   assert.equal(verdict.kind, "not a real difference");
 });
 
-test("intervals that merely touch are still an overlap", () => {
-  assert.equal(comparisonOf(side("a", 60, 10, 50), side("b", 100, 50, 150)).kind, "not a real difference");
+test("a difference whose interval touches zero is not real", () => {
+  // Every position identical but one, where `b` cost 40 more. The bootstrap
+  // resamples a sample whose other differences are zero, so the interval runs
+  // from zero upward and touches it.
+  const verdict = comparisonOf(side("a", 10, 20, 30, 40), side("b", 10, 20, 30, 80));
+
+  assert.equal(verdict.kind, "not a real difference");
 });
 
-test("disjoint intervals are a real difference, and lower cost is better", () => {
-  const verdict = comparisonOf(side("a", 60, 10, 90), side("b", 300, 200, 400));
+test("a difference in one direction on every position is real, and lower cost is better", () => {
+  const verdict = comparisonOf(side("a", 10, 20, 30, 40), side("b", 60, 70, 80, 90));
 
   assert.equal(verdict.kind, "real");
   assert.equal(verdict.kind === "real" && verdict.better, "a");
   assert.equal(verdict.kind === "real" && verdict.worse, "b");
-  assert.equal(verdict.kind === "real" && verdict.byCp, 240);
+  assert.equal(verdict.kind === "real" && verdict.byCp, 50);
 });
 
 test("two suites are not compared at all — the tool declines", () => {
-  const one = side("a", 60, 10, 90);
-  const other = { ...side("b", 300, 200, 400), suite: "other" };
+  const one = side("a", 10, 20, 30, 40);
+  const other = { ...side("b", 300, 400, 500, 600), suite: "other" };
 
   const verdict = comparisonOf(one, other);
 
-  // Not "real", even though the intervals are disjoint by 110 cp: two suites
-  // are two sets of positions, so the means are not two measurements of one
-  // thing.
+  // Not "real", even though every position moved the same way: two suites are
+  // two sets of positions, so position 3 of one is not position 3 of the other
+  // and the pair is a fiction.
   assert.equal(verdict.kind, "different suites");
 });
 
 test("one suite edited in place is caught by the hash, not the name", () => {
-  const one = side("a", 60, 10, 90);
-  const other = { ...side("b", 300, 200, 400), suiteHash: "sha256:def" };
+  const one = side("a", 10, 20, 30, 40);
+  const other = { ...side("b", 300, 400, 500, 600), suiteHash: "sha256:def" };
 
   assert.equal(comparisonOf(one, other).kind, "different suites");
 });
 
 test("an assessment that answered nothing is declined, not read as zero cost", () => {
-  const empty: Side = { label: "b", suite: "main", suiteHash: "sha256:abc", acpl: null, interval: null };
+  const empty: Side = {
+    label: "b",
+    suite: "main",
+    suiteHash: "sha256:abc",
+    acpl: null,
+    interval: null,
+    costs: new Map(),
+  };
 
-  assert.equal(comparisonOf(side("a", 60, 10, 90), empty).kind, "nothing to compare");
+  assert.equal(comparisonOf(side("a", 10, 20, 30, 40), empty).kind, "nothing to compare");
+});
+
+test("only the positions both answered are paired, and the rest are counted", () => {
+  const a = side("a", 10, 20, 30, 40);
+  // Answered positions 0 and 1 only — 2 and 3 went missing under `b`.
+  const b = side("b", 60, 70);
+
+  const verdict = comparisonOf(a, b);
+
+  assert.equal(verdict.kind, "real");
+  assert.equal(verdict.kind === "real" && verdict.paired.positions, 2);
+  assert.equal(verdict.kind === "real" && verdict.paired.dropped, 2);
+  // 50 on both paired positions — and *not* the 25 cp the two `acpl`s differ
+  // by, which is over different sets of positions.
+  assert.equal(verdict.kind === "real" && verdict.byCp, 50);
+});
+
+test("two assessments with no position in common are declined, not called equal", () => {
+  const a = side("a", 10, 20);
+  const b = sideAt("b", new Map([[7, 10], [8, 20]]));
+
+  assert.equal(comparisonOf(a, b).kind, "nothing to compare");
+});
+
+/** The refusal is right and the *reason* has to be right too. One paired
+ *  Position has a mean difference and no interval, so it lands on the same
+ *  refusal as a pair with nothing in common — and the old message said "none by
+ *  both", which is false when one pair exists. A printed reason that lies about
+ *  the data is worse than no reason: it is what somebody reads instead of
+ *  looking. */
+test("exactly one paired position is declined, and says so rather than claiming none paired", () => {
+  const a = side("a", 10, 20, 30);
+  // Only position 0 overlaps.
+  const b = sideAt("b", new Map([[0, 60], [7, 70], [8, 80]]));
+
+  const verdict = comparisonOf(a, b);
+
+  assert.equal(verdict.kind, "nothing to compare");
+  assert.match(verdict.why, /exactly one position was answered by both/);
+  assert.doesNotMatch(verdict.why, /none by both/);
+});
+
+/** Neither side answered anything, which is a different sentence from "they
+ *  answered different positions". */
+test("two assessments that answered nothing at all say that, and not that they disagreed", () => {
+  const nothing = (label: string): Side => ({
+    label,
+    suite: "main",
+    suiteHash: "sha256:abc",
+    acpl: null,
+    interval: null,
+    costs: new Map(),
+  });
+
+  const verdict = comparisonOf(nothing("a"), nothing("b"));
+
+  assert.equal(verdict.kind, "nothing to compare");
+  assert.match(verdict.why, /neither assessment answered a position/);
 });
 
 /** The four figures an Assessment of a Shortlist-backed Decider adds.
@@ -284,3 +374,34 @@ test("a Decider with no chooser still reports how undecided the Search was", () 
   assert.equal(shortlists.undecided, 1);
   assert.equal(shortlists.overrode, 0);
 });
+
+/** The paired comparison.
+ *
+ * Both Assessments ran the same **Suite**, so a Position's Cost under one
+ * Decider and under the other are two measurements of *the same Position* and
+ * the difference between them is the measurement. Testing them as two
+ * independent samples throws that away, which is what the interval-overlap rule
+ * did (`.scratch/stronger-search/spec.md#the-ruler-is-fixed-before-the-engine-is-touched`).
+ */
+
+
+/** A heavy-tailed Suite: a few blunders dominating a lot of near-zero
+ *  Positions, which is the shape `acpl` actually has. */
+const HEAVY = [0, 0, 0, 2, 5, 5, 8, 12, 15, 20, 25, 30, 40, 60, 90, 140, 200, 350, 700, 1000];
+
+test("a small difference on every position is real, though the intervals overlap", () => {
+  // The same 20 positions, each costing 3 cp more under `b` than under `a`.
+  // Unpaired, this is invisible: both means sit near 135 cp with intervals
+  // hundreds of cp wide. Paired, every single position moved the same way.
+  const a = side("a", ...HEAVY);
+  const b = side("b", ...HEAVY.map((cost) => cost + 3));
+
+  assert.ok(overlap(a.interval!, b.interval!), "the intervals should overlap, or this proves nothing");
+
+  const verdict = comparisonOf(a, b);
+
+  assert.equal(verdict.kind, "real");
+  assert.equal(verdict.kind === "real" && verdict.better, "a");
+  assert.equal(verdict.kind === "real" && Number(verdict.byCp.toFixed(1)), 3);
+});
+

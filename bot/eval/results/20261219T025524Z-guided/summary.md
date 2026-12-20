@@ -1,5 +1,32 @@
 # Assessment: guided over main
 
+> **Superseded, and not comparable with later `guided` runs.** This Assessment
+> predates `1e3d7f3 fix: normalize uci and san`. Before that commit the LLM's
+> SAN replies (`Nf3` for `g1f3`) were not recognised as Shortlisted Moves, so
+> an answer naming a Move in the notation the prompt itself showed spent the
+> corrections and was discarded. Its override count (96 of 167) and its
+> `acpl` (53.3 cp) are substantially a measurement of that bug and not of a
+> chooser. Superseded by `20261219T080954Z-guided` (35.7 cp, 52 overrides) on
+> the same Suite.
+>
+> Kept rather than deleted: deleting a result hides that the bug happened, and
+> `compare.ts` deliberately reads a `summary.md` written by any version of
+> this harness.
+>
+> **This note is an edit to a past Assessment**, which
+> [ADR-0019](../../../../docs/adr/0019-the-search-spends-nodes-and-never-the-clock.md)
+> says not to make: *past Assessment summaries are left exactly as written. No
+> backfill and no migration.* That rule is about **numbers** — it exists so a
+> missing field stays the signal that a run predates something, rather than
+> being filled in from a guess. Nothing below is changed, no field is filled,
+> and the `—` in the `model` row is left exactly as it was. What is added is a
+> warning that the numbers mean less than they appear to, which is the opposite
+> of a backfill.
+>
+> It also records `| model | — |`, as every `guided` run before
+> `.scratch/stronger-search/issues/02` did. The model is not recoverable from
+> these files.
+
 One pass of one **Decider** over one **Suite**. It measures how well a
 Decider *chose*, never how a **Game** ended: it contains no Games, no
 **Players** and no **Results**, and it says nothing about the **Bot** the

@@ -28,8 +28,15 @@ const START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
 describe("the heuristics order and do not score", () => {
   it("gives the same Shortlist at a fixed depth, on and off", () => {
+    // Depth 5 as well as 4: the deeper the search, the more the heuristics
+    // change the *order* it visits things in, so the deeper comparison is the
+    // one that would catch a heuristic that changed the answer. It is also
+    // where a scoring transposition table would show, if one is added here
+    // again (`.scratch/stronger-search/depth-work.patch`): such a table is
+    // built only with the heuristics on, so this test covers it.
     for (const fen of [START, MIDDLEGAME]) {
       assert.deepEqual(cut(fen, 4, true), cut(fen, 4, false), fen);
+      assert.deepEqual(cut(fen, 5, true), cut(fen, 5, false), fen);
     }
   });
 

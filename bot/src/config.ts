@@ -101,6 +101,17 @@ export type DeciderConfig =
       kind: "search";
     }
   | {
+      /** The **Oracle**: the Shortlisted Move the **Judge** values best.
+       *
+       * Keyless, like `search`, and for a stronger reason — it has no strength
+       * to configure. It is a ceiling and not a player, it consults the thing
+       * that scores it, and `decider/oracle.ts` throws if anything tries to
+       * build one for a **Game**
+       * (`.scratch/stronger-search/issues/03-the-oracle-ceiling.md`).
+       */
+      kind: "oracle";
+    }
+  | {
       kind: "stockfish";
       /** Stockfish's own `Skill Level`, 0-20. The only strength dial that is
        *  configurable; search depth is fixed in `decider/stockfish.ts`
@@ -222,7 +233,7 @@ function readDecider(env: Env, part: string): DeciderConfig {
   // Each arm reads its own keys and no others. An Engine reaches no gateway, so
   // demanding a gateway address for it would make every existing `.env` invalid
   // for nothing.
-  if (kind === "search") {
+  if (kind === "search" || kind === "oracle") {
     // Nothing to read. Not even a timeout: the Search stops itself at its
     // budget, and the only deadline in `decider/searching.ts` is the one that says
     // the worker thread is wedged.

@@ -11,7 +11,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { search, searchToDepth } from "./search.ts";
+import { search, searchCounted, searchToDepth } from "./search.ts";
+
+/** A quiet-ish middlegame with captures available — the position `bench.ts`
+ *  uses, so the counters here and the numbers in `.scratch/stronger-search/`
+ *  are about the same search. */
+const MIDDLEGAME = "r4rk1/1pp1qppp/p1np1n2/2b1p1B1/2B1P1b1/P1NP1N2/1PP1QPPP/R4RK1 w - - 0 10";
 
 /** Enough nodes to settle every Position here, and few enough that the suite
  *  stays in the ordinary loop. */
@@ -197,5 +202,28 @@ describe("the history", () => {
     const fen = "rnbqkb1r/pppppppp/5n2/8/8/5N2/PPPPPPPP/RNBQKB1R w KQkq - 2 2";
     const wrong = ["e2e4", "e7e5", "d2d4"];
     assert.deepEqual(search(fen, { nodes: 50_000 }, wrong).moves, search(fen, { nodes: 50_000 }).moves);
+  });
+});
+
+describe("the counters", () => {
+  it("counts quiescence nodes as a subset of all nodes", () => {
+    const { shortlist, counters } = searchCounted(MIDDLEGAME, { nodes: 100_000 });
+
+    assert.equal(counters.nodes, shortlist.nodes, "the counters and the shortlist count one search");
+    assert.ok(counters.qnodes > 0, "a middlegame position has captures to resolve");
+    assert.ok(
+      counters.qnodes < counters.nodes,
+      `${counters.qnodes} quiescence nodes of ${counters.nodes} should be a subset`,
+    );
+  });
+
+  it("records only completed iterations, deepest last", () => {
+    const { shortlist, counters } = searchCounted(MIDDLEGAME, { nodes: 100_000 });
+
+    assert.equal(counters.iterations.at(-1)?.depth, shortlist.depth);
+    // Monotonic: a later iteration has spent everything an earlier one did.
+    for (let i = 1; i < counters.iterations.length; i++) {
+      assert.ok((counters.iterations[i]?.nodes ?? 0) > (counters.iterations[i - 1]?.nodes ?? 0));
+    }
   });
 });

@@ -239,8 +239,20 @@ function percentileOf(sorted: readonly number[], fraction: number): number {
 }
 
 
-/** Whether two intervals overlap, which is this harness's whole test for "is
- *  this difference real". They do: nothing happened. */
+/** Whether two intervals overlap.
+ *
+ * **No longer the verdict, and no longer called by anything that decides
+ * one** — `comparisonOf` pairs the Positions instead. Two Assessments of one
+ * **Suite** measured the same Positions, so testing their means as two
+ * independent samples throws the pairing away, and it is the least sensitive
+ * test available: three runs of the unchanged `search` Decider span 2 cp while
+ * each run's interval is ±10 cp wide.
+ *
+ * Kept and exported for `stats.test.ts`, which uses it to assert the premise
+ * the paired rule exists for: that a difference can be real *while* the two
+ * intervals overlap. A test that merely asserted the new rule's output would
+ * not say why the old one was replaced.
+ */
 export function overlap(one: Interval, other: Interval): boolean {
   return one.low <= other.high && other.low <= one.high;
 }
@@ -257,11 +269,21 @@ export type Side = {
   suiteHash: string;
   acpl: number | null;
   interval: Interval | null;
+  /** Every answered Position's **Cost**, by its index in the **Suite**.
+   *
+   * **The verdict is computed from this and not from `acpl`.** Two Assessments
+   * of one Suite measured the same Positions, so a Position's Cost under each
+   * is a *pair* and the difference between them is the measurement; the two
+   * means are a summary of it. Keyed by index rather than held in order,
+   * because a run killed at Position 150 leaves 150 rows and the pairing has to
+   * survive that.
+   */
+  costs: ReadonlyMap<number, number>;
 };
 
 /** What comparing two Assessments is allowed to conclude.
  *
- * Three answers and two of them are refusals, which is the point: **the tool
+ * Four answers and two of them are refusals, which is the point: **the tool
  * declines rather than caveats**
  * (`.scratch/eval-harness/spec.md#when-a-difference-is-real`). A caveat under a
  * number is read as a number; a refusal is read as a refusal.
@@ -271,11 +293,64 @@ export type Comparison =
   | { kind: "different suites"; why: string }
   /** One of them measured nothing to compare. */
   | { kind: "nothing to compare"; why: string }
-  /** The intervals overlap: not a real difference, whatever the means say. */
-  | { kind: "not a real difference"; why: string }
-  /** The intervals are disjoint. `better` is the label with the lower **Cost**,
-   *  because a Cost is how much was thrown away and less is better. */
-  | { kind: "real"; better: string; worse: string; byCp: number };
+  /** The paired difference's interval straddles zero: not a real difference,
+   *  whatever the means say. */
+  | { kind: "not a real difference"; why: string; paired: Paired }
+  /** The paired difference's interval excludes zero. `better` is the label with
+   *  the lower **Cost**, because a Cost is how much was thrown away and less is
+   *  better. `byCp` is the mean of the per-Position differences — which is the
+   *  difference of the two means over the paired Positions, and **not** the
+   *  difference of the two `acpl`s, when one side answered a Position the other
+   *  did not. */
+  | { kind: "real"; better: string; worse: string; byCp: number; paired: Paired };
+
+/** Two Assessments' Positions lined up against each other.
+ *
+ * `differences` is one Cost minus the other, per Position, for the Positions
+ * **both** sides answered. A Position only one side answered is dropped rather
+ * than paired against nothing — and counted, because a comparison that quietly
+ * dropped a third of the Suite is a comparison over a Suite nobody chose.
+ */
+export type Paired = {
+  /** How many Positions both sides answered. */
+  positions: number;
+  /** How many one side answered and the other did not. */
+  dropped: number;
+  /** Mean of the per-Position differences, signed: negative where the first
+   *  side Cost less. `null` when nothing paired. */
+  meanDifference: number | null;
+  /** A bootstrap 95% interval for that mean. The verdict is whether this
+   *  excludes zero. */
+  interval: Interval | null;
+};
+
+/** Line two Assessments' Costs up by Position.
+ *
+ * Exported for the same reason `intervalOf` is: it is the arithmetic the
+ * verdict rests on, and it is testable without two directories on disk.
+ */
+export function pairedOf(
+  one: ReadonlyMap<number, number>,
+  other: ReadonlyMap<number, number>,
+): Paired {
+  const differences: number[] = [];
+  for (const [index, cost] of one) {
+    const theirs = other.get(index);
+    if (theirs === undefined) continue;
+    differences.push(cost - theirs);
+  }
+
+  // Both directions: a Position the second side answered and the first did not
+  // is just as dropped as the other way round.
+  const dropped = one.size + other.size - 2 * differences.length;
+
+  return {
+    positions: differences.length,
+    dropped,
+    meanDifference: meanOf(differences),
+    interval: intervalOf(differences),
+  };
+}
 
 /** Compare two Assessments, declining wherever a comparison would be a fiction.
  *
@@ -295,35 +370,82 @@ export function comparisonOf(one: Side, other: Side): Comparison {
     };
   }
 
-  const mine = one.acpl;
-  const theirs = other.acpl;
-  if (mine === null || theirs === null || one.interval === null || other.interval === null) {
+  const paired = pairedOf(one.costs, other.costs);
+  if (paired.meanDifference === null || paired.interval === null) {
     return {
       kind: "nothing to compare",
-      why: "an assessment with no answered positions has no mean cost and no interval.",
+      why: whyNothingPaired(paired),
     };
   }
 
-  if (overlap(one.interval, other.interval)) {
+  // **Zero is the question**, and the whole of it. An interval around the
+  // per-Position difference that contains zero is a difference the same Decider
+  // assessed twice could have produced.
+  if (paired.interval.low <= 0 && paired.interval.high >= 0) {
     return {
       kind: "not a real difference",
       why:
-        `the 95% intervals overlap (${fixed(one.interval)} and ${fixed(other.interval)}), so the ` +
-        `gap between ${mine.toFixed(1)} and ${theirs.toFixed(1)} cp is within what two ` +
-        "assessments of one unchanged decider would differ by.",
+        `over the ${paired.positions} positions both answered, the mean difference is ` +
+        `${paired.meanDifference.toFixed(1)} cp and its 95% interval is ` +
+        `${fixed(paired.interval)}, which contains zero.`,
+      paired,
     };
   }
 
-  // Lower is better: a **Cost** is how much the Decider threw away.
-  const oneIsBetter = mine < theirs;
+  // Lower is better: a **Cost** is how much the Decider threw away. The sign of
+  // the difference and not of the two means — those are over every answered
+  // Position, and this is over the paired ones.
+  const oneIsBetter = paired.meanDifference < 0;
   return {
     kind: "real",
     better: oneIsBetter ? one.label : other.label,
     worse: oneIsBetter ? other.label : one.label,
-    byCp: Math.abs(mine - theirs),
+    byCp: Math.abs(paired.meanDifference),
+    paired,
   };
 }
 
-function fixed(interval: Interval): string {
+/** An interval as both this file's verdicts and `compare.ts`'s lines write one.
+ *  Exported so the two agree: an interval printed two ways reads as two
+ *  different measurements. */
+export function fixed(interval: Interval): string {
   return `${interval.low.toFixed(1)}–${interval.high.toFixed(1)}`;
+}
+
+/** Every answered Position's **Cost**, by its index in the **Suite** — the
+ *  `costs` a `Side` carries.
+ *
+ * Here beside `metricsOf` and not in `compare.ts`, because what counts as
+ * answered is this file's definition and two of them would drift.
+ */
+export function costsOf(rows: readonly Row[]): ReadonlyMap<number, number> {
+  return new Map(rows.filter(isAnswered).map((row) => [row.index, row.cost]));
+}
+
+/** Why a pair of Assessments had nothing to compare.
+ *
+ * **Three cases and not two.** A single paired **Position** has a mean
+ * difference and no interval — `intervalOf` wants two points to resample
+ * between — so it reaches the same refusal as a pair with nothing in common,
+ * and saying "none by both" there would be a lie about the data. The refusal is
+ * right either way; the reason has to be the true one, because it is what gets
+ * printed and read.
+ */
+function whyNothingPaired(paired: Paired): string {
+  if (paired.positions === 1) {
+    return (
+      "exactly one position was answered by both, and a bootstrap interval wants at least two: " +
+      `${paired.dropped} were answered by only one of them, so there is one difference and ` +
+      "nothing to resample it against."
+    );
+  }
+
+  if (paired.dropped === 0) {
+    return "neither assessment answered a position, so there is no cost to compare.";
+  }
+
+  return (
+    `no position was answered by both: ${paired.dropped} were answered by one of them ` +
+    "and none by both, so there is no pair to take a difference over."
+  );
 }

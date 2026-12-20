@@ -178,12 +178,16 @@ A fixed list of **Positions** a **Decider** is put through, the same ones every 
 _Avoid_: test set, dataset, benchmark, corpus, positions file
 
 **Judge**:
-An **Engine** consulted to say what a **Position** is worth, never to choose a **Bot**'s **Move**. That is the whole of what separates it from a **Decider**: nothing a Judge answers reaches a board. How strong it is and how deep it searches belong to the Judge and not to the run — a Judge that varied would make two **Assessments** incomparable, which is the one thing it exists to prevent.
-_Avoid_: reference, oracle, evaluator, ground truth, scorer — *reference* is already excluded by **Baseline**, and a Judge is not one.
+An **Engine** consulted to say what a **Position** is worth, never to choose a **Bot**'s **Move**. That is the whole of what separates it from a **Decider**: a Judge is asked what something is worth and answers a number, and a **Game** never asks it anything. The one place a Judge's number reaches a board is an **Oracle**, which is a Decider that chooses by it and is refused outside an **Assessment** for exactly that reason — the Judge still only values, and what chooses is the Oracle. How strong it is and how deep it searches belong to the Judge and not to the run — a Judge that varied would make two Assessments incomparable, which is the one thing it exists to prevent.
+_Avoid_: reference, evaluator, ground truth, scorer — *reference* is already excluded by **Baseline**, and a Judge is not one. *Oracle* is not a synonym and is its own term below: a Judge values, an Oracle chooses by those values.
 
 **Cost**:
 How much worse a chosen **Move** left a **Position** than the best **Move** would have, as a **Judge** values both from the chooser's own **Colour**. The best Move costs nothing and no Cost is negative. Centipawns are how a Cost is written down, never what it is — `cp` for one Cost and `acpl` for a mean, named after the unit the way `fen` and `uci` are named after their notations.
 _Avoid_: loss, error, regret, delta, eval drop, centipawn loss — the last names the encoding, not the concept.
+
+**Oracle**:
+A **Decider** that plays the **Shortlisted** **Move** the **Judge** values best — a ceiling, and not a player. It chooses, which is what makes it a Decider, and it chooses by consulting the very thing that scores the **Assessment**, which is why its `acpl` is never a claim about how strongly anything plays and why it is refused outside an Assessment. What it is *for* is that number: the **Cost** a Decider choosing from the same Shortlist would have paid had it always chosen right. So the distance from a real Decider's `acpl` down to an Oracle's is everything any chooser could still win, and the distance from an Oracle's down to zero is what no chooser can reach, because the **Search** never offered it.
+_Avoid_: ground truth, upper bound, perfect play, cheating decider, best case — an Oracle is bounded by the Shortlist it was given, so it is not perfect play and not an upper bound on chess. Also avoid calling an Oracle's number *the* ceiling without saying whose: it is the ceiling of one Search's Shortlist and moves whenever the Search does.
 
 **Assessment**:
 One pass of one **Decider** over one **Suite**, together with everything needed to know what was measured: which Suite, which **Judge**, and how the Decider was configured. An Assessment says how well a Decider chose and never how a **Game** ended — it contains no Games, no **Players** and no **Results**.

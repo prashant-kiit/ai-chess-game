@@ -31,10 +31,21 @@ import { JUDGE, type Judge, startJudge } from "./judge.ts";
 import { seeded } from "./random.ts";
 import { LEAST_MOVES, type Entry, type Suite, sideField } from "./suite.ts";
 
-/** How many Positions a Suite holds. ~200: enough that the bootstrap interval
- *  is narrower than the differences worth seeing, and an hour of asking rather
- *  than a day. */
-const COUNT = 200;
+/** How many Positions a Suite holds unless `--count` says otherwise.
+ *
+ * 200 was chosen as "enough that the bootstrap interval is narrower than the
+ * differences worth seeing, and an hour of asking rather than a day". The first
+ * half of that turned out to be wrong: `main`'s paired noise floor is ±3 cp and
+ * a ply of the **Search** is worth 1–2 cp, so the differences this feature
+ * wants to see are *inside* the interval
+ * (`.scratch/stronger-search/issues/10-the-suite-cannot-resolve-a-ply.md`).
+ * Resolution improves with the square root of the count, so four times the
+ * Positions is about half the interval.
+ *
+ * **Still the default**, because changing it would change what `--name main`
+ * means, and a Suite is never edited in place. A larger Suite is a new name.
+ */
+const DEFAULT_COUNT = 200;
 
 /** A Position the Judge scores beyond this for either side is **already
  *  decided** and is excluded: everything wins or everything loses, so every Move
@@ -58,14 +69,22 @@ const SEED = 0x5_a1_7ed;
 const SUITES = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "eval", "suites");
 
 /** The sampling rule, written into the file because "sampled from real games"
- *  is a claim a later reader has to be able to check. */
-const SAMPLING =
-  `One position per game, drawn uniformly at random from the plies after ply ` +
-  `${SKIP_OPENING_PLIES} and before the last ${SKIP_ENDING_PLIES}, games taken in file order ` +
-  `with a fixed seed. Kept only if it offers at least ${LEAST_MOVES} legal moves and the judge ` +
-  `scores it within ±${DECIDED_CP} centipawns for either side; mates and already-decided ` +
-  `positions are excluded. Filled to ${COUNT / 2} positions with white to move and ` +
-  `${COUNT / 2} with black, so a decider is not assessed as one colour.`;
+ *  is a claim a later reader has to be able to check.
+ *
+ * Takes the count, because the count is part of the rule: a reader comparing two
+ * Suites has to be able to see that one of them asked for four times as many
+ * Positions out of the same filters.
+ */
+function samplingOf(count: number): string {
+  return (
+    `One position per game, drawn uniformly at random from the plies after ply ` +
+    `${SKIP_OPENING_PLIES} and before the last ${SKIP_ENDING_PLIES}, games taken in file order ` +
+    `with a fixed seed. Kept only if it offers at least ${LEAST_MOVES} legal moves and the judge ` +
+    `scores it within ±${DECIDED_CP} centipawns for either side; mates and already-decided ` +
+    `positions are excluded. Filled to ${count / 2} positions with white to move and ` +
+    `${count / 2} with black, so a decider is not assessed as one colour.`
+  );
+}
 
 // One line and a non-zero exit for everything that stops it, as `src/main.ts`
 // and `eval/main.ts` do: a missing PGN, a `--source` nobody gave, a Suite of
@@ -110,7 +129,7 @@ async function main(): Promise<void> {
   // Half White to move and half Black, so a Decider is not assessed as one
   // **Colour**. Filled by side rather than trimmed to balance afterwards: a trim
   // throws away verdicts the Judge has already been paid for.
-  const wanted = COUNT / 2;
+  const wanted = options.count / 2;
   const kept: Record<"w" | "b", Entry[]> = { w: [], b: [] };
 
   try {
@@ -131,11 +150,12 @@ async function main(): Promise<void> {
   }
 
   const positions = [...kept.w, ...kept.b];
-  if (positions.length < COUNT) {
+  if (positions.length < options.count) {
     // Not padded and not silently accepted at whatever size: a Suite smaller
     // than it says it is would give an interval nobody chose the width of.
     log(
-      `only ${positions.length} of ${COUNT} positions survived (${kept.w.length}w ${kept.b.length}b)` +
+      `only ${positions.length} of ${options.count} positions survived ` +
+        `(${kept.w.length}w ${kept.b.length}b)` +
         " — pass more games",
     );
   }
@@ -143,7 +163,7 @@ async function main(): Promise<void> {
   const suite: Suite = {
     name: options.name,
     source: options.source,
-    sampling: SAMPLING,
+    sampling: samplingOf(options.count),
     judge: JUDGE,
     builtAt: new Date().toISOString(),
     positions,
@@ -235,19 +255,27 @@ function gamesIn(text: string): string[] {
 }
 
 
-type Options = { name: string; pgn: string[]; source: string };
+type Options = { name: string; pgn: string[]; source: string; count: number };
 
-/** `--name`, `--pgn` (repeatable) and `--source`, all required.
+/** `--name`, `--pgn` (repeatable) and `--source`, all required, and an
+ *  optional `--count`.
  *
  * `--source` has no default on purpose: it is the sentence that makes "sampled
  * from real games" checkable, and a default would be this file guessing at
  * provenance it does not have.
+ *
+ * `--count` does have one, because `main` was built without the flag existing
+ * and has to stay buildable by the command that built it. It must be **even**:
+ * the Suite is filled half and half by **Colour**, and an odd count would
+ * silently round one side down and assess a Decider slightly more as one
+ * Colour than the other.
  */
 function argv(): Options {
   const args = process.argv.slice(2);
   const pgn: string[] = [];
   let name = "";
   let source = "";
+  let count = DEFAULT_COUNT;
 
   for (let at = 0; at < args.length; at += 2) {
     const value = args[at + 1] ?? "";
@@ -261,6 +289,12 @@ function argv(): Options {
       case "--source":
         source = value;
         break;
+      case "--count":
+        count = Number(value);
+        if (!Number.isInteger(count) || count < 2 || count % 2 !== 0) {
+          throw new Error(`--count must be an even integer of at least 2: ${value}`);
+        }
+        break;
       default:
         throw new Error(`unknown argument ${args[at]} — see the header of src/eval/build.ts`);
     }
@@ -268,8 +302,9 @@ function argv(): Options {
 
   if (name === "" || source === "" || pgn.length === 0) {
     throw new Error(
-      'usage: npx tsx src/eval/build.ts --name <name> --pgn <file> --source "where these games came from"',
+      "usage: npx tsx src/eval/build.ts --name <name> --pgn <file> " +
+        '--source "where these games came from" [--count 200]',
     );
   }
-  return { name, pgn, source };
+  return { name, pgn, source, count };
 }

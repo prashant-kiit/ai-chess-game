@@ -108,9 +108,41 @@ export function search(
   budget: Budget,
   history?: readonly string[],
 ): Shortlist {
+  return searchCounted(position, budget, history).shortlist;
+}
+
+/** Where the budget went, for `bench.ts`.
+ *
+ * **Not on the `Shortlist`**, which is what a **Decider** receives and has no
+ * use for this: a Decider plays a **Move**. It is here because the whole of
+ * `.scratch/stronger-search/` is argued from these numbers — a search that
+ * reaches depth 5 at two million nodes is either exploding in quiescence or
+ * failing to cut in the main search, and which one it is decides what gets
+ * built. Permanent rather than added and deleted three times over that work.
+ */
+export type Counters = {
+  /** Every node, quiescence included — the same number the `Shortlist` carries. */
+  nodes: number;
+  /** Of those, the ones spent inside `quiesce`. */
+  qnodes: number;
+  /** Nodes at the end of each *completed* iteration, deepest last. The ratio
+   *  between consecutive entries is the effective branching factor, which is
+   *  the number that says whether the ordering is cutting. */
+  iterations: readonly { depth: number; nodes: number }[];
+};
+
+/** A search, and where its budget went. `search()` is this with the counters
+ *  dropped. */
+export function searchCounted(
+  position: string,
+  budget: Budget,
+  history?: readonly string[],
+): { shortlist: Shortlist; counters: Counters } {
   const board = boardFrom(position);
   if (history !== undefined && history.length > 0) board.setHistory(keysBefore(history, position));
-  return new Searcher(board, budget).run();
+  const searcher = new Searcher(board, budget);
+  const shortlist = searcher.run();
+  return { shortlist, counters: searcher.counters() };
 }
 
 /** A search to a fixed depth, with the heuristics on or off.
@@ -136,6 +168,10 @@ class Searcher {
   private readonly pvLength = new Int32Array(MAX_PLY);
 
   private nodes = 0;
+  /** Of `nodes`, the ones spent in `quiesce`. Counted separately and never
+   *  instead: a quiescence node is a node, and the budget is one budget. */
+  private qnodes = 0;
+  private readonly iterations: { depth: number; nodes: number }[] = [];
   private stopped = false;
   private readonly deadline: number;
   private readonly nodeLimit: number;
@@ -150,6 +186,11 @@ class Searcher {
     this.nodeLimit = "nodes" in budget ? budget.nodes : Number.POSITIVE_INFINITY;
     this.deadline = "ms" in budget ? Date.now() + budget.ms : Number.POSITIVE_INFINITY;
     for (let ply = 0; ply <= MAX_PLY; ply++) this.lists.push([]);
+  }
+
+  /** Where the budget went. Valid once `run` has returned. */
+  counters(): Counters {
+    return { nodes: this.nodes, qnodes: this.qnodes, iterations: this.iterations };
   }
 
   run(): Shortlist {
@@ -207,6 +248,9 @@ class Searcher {
 
       scores = iteration.scores;
       answer = this.shortlistOf(root, iteration.scores, iteration.lines, depth);
+      // After the `stopped` check above, so only completed iterations are
+      // recorded: a half-finished depth's node count is not a depth's cost.
+      this.iterations.push({ depth, nodes: this.nodes });
 
       // The line of this iteration's *best* Move, which is not necessarily the
       // first one searched: the order came from the iteration before, and this
@@ -344,6 +388,7 @@ class Searcher {
    * that has to answer.
    */
   private quiesce(alpha: number, beta: number, ply: number): number {
+    this.qnodes += 1;
     if (this.countNode()) return 0;
     if (ply >= MAX_PLY - 1) return evaluate(this.board);
 

@@ -27,7 +27,7 @@
  */
 
 import { offeredMove } from "./offered.ts";
-import { Searching } from "./searching.ts";
+import { SEARCH_NAME, Searching } from "./searching.ts";
 import { offeredOf, shortlistedFor } from "./shortlisting.ts";
 import type { Choice, Decider, Setting, Shortlisted, Shortlisting } from "./types.ts";
 
@@ -39,10 +39,11 @@ export function searchDecider(setting: Setting): Decider {
   let last: Shortlisting | null = null;
 
   return {
-    // The budget in the one line the log prints at startup — the same budget in
-    // a Game and on the bench (ADR-0019), named rather than implied so that a
-    // later change to the node count is visible in old Assessments.
-    name: "search (2M nodes)",
+    // The budget *and the engine version* in the one line the log prints at
+    // startup — the same both in a Game and on the bench (ADR-0019), named
+    // rather than implied so that a later change to either is visible in old
+    // Assessments. `SEARCH_NAME` is the one place either is written.
+    name: `search (${SEARCH_NAME})`,
 
     shortlisting: () => last,
 

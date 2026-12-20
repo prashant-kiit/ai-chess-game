@@ -7,9 +7,18 @@
  *
  * **It declines rather than caveats**
  * (`.scratch/eval-harness/spec.md#when-a-difference-is-real`). Two Assessments
- * over different **Suites** get a refusal and no numbers at all; two whose
- * intervals overlap get "not a real difference" and not a hedged one. A caveat
- * printed under a number is read as a number.
+ * over different **Suites** get a refusal and no numbers at all; a difference
+ * the numbers do not establish gets "not a real difference" and not a hedged
+ * one. A caveat printed under a number is read as a number.
+ *
+ * **What establishes one is the *paired* difference** — the two Assessments
+ * lined up Position by Position, and the 95% interval of that difference
+ * excluding zero (`stats.ts`, and
+ * `.scratch/stronger-search/spec.md#the-ruler-is-fixed-before-the-engine-is-touched`).
+ * It was once whether the two Assessments' own intervals were disjoint, which
+ * threw the pairing away and could resolve nothing under about 40 cp. Both are
+ * still printed, because a reader has to be able to see a real 2 cp difference
+ * sitting under two intervals a hundred cp wide that overlap.
  *
  * The rule itself is in `stats.ts`, beside the interval it is about and under
  * test. This file is the part that reads two directories.
@@ -20,7 +29,15 @@ import { basename, join } from "node:path";
 
 import { log, messageOf } from "../log.ts";
 import { readRows } from "./rows.ts";
-import { type ShortlistFigures, type Side, comparisonOf, metricsOf } from "./stats.ts";
+import {
+  type Comparison,
+  type ShortlistFigures,
+  type Side,
+  comparisonOf,
+  costsOf,
+  fixed,
+  metricsOf,
+} from "./stats.ts";
 import { percent } from "./summary.ts";
 
 /** The **Deciders** that put a chooser in front of a **Shortlist**, as
@@ -62,11 +79,18 @@ function main(): void {
     for (const side of [mine, theirs]) logFigures(side);
   }
 
+  // **Both numbers, always.** The verdict is the paired difference; each side's
+  // own interval is printed beside it so that a reader can see *why* a 2 cp
+  // difference can be real while two intervals a hundred cp wide overlap. A
+  // verdict without them reads as a weaker rule rather than a sharper one.
+  if (comparison.kind !== "different suites") logIntervals(mine.side, theirs.side, comparison);
+
   log(`${comparison.kind}`);
   if (comparison.kind === "real") {
     log(
       `${comparison.better} is better than ${comparison.worse} by ` +
-        `${comparison.byCp.toFixed(1)} cp of mean cost, and the 95% intervals do not overlap.`,
+        `${comparison.byCp.toFixed(1)} cp per position, over the ` +
+        `${comparison.paired.positions} positions both answered.`,
     );
     return;
   }
@@ -76,6 +100,33 @@ function main(): void {
   // two kinds are different mistakes — a Suite mix-up and an Assessment with
   // nothing in it — but both mean the operator has to go and do something.
   if (comparison.kind !== "not a real difference") process.exit(1);
+}
+
+/** The two unpaired intervals, and the paired one the verdict is actually
+ *  about.
+ *
+ * The first two are what this tool used to decide on and now only reports: an
+ * interval around one Assessment's mean describes sampling error across
+ * **Positions**, and two of them overlapping says nothing about whether the
+ * same Positions moved.
+ */
+function logIntervals(one: Side, other: Side, comparison: Comparison): void {
+  for (const side of [one, other]) {
+    log(
+      `${side.label}: ${side.acpl === null ? "—" : `${side.acpl.toFixed(1)} cp`} mean cost` +
+        (side.interval === null ? "" : `, 95% interval ${fixed(side.interval)}`),
+    );
+  }
+
+  const paired = "paired" in comparison ? comparison.paired : null;
+  if (paired === null || paired.meanDifference === null || paired.interval === null) return;
+
+  log(
+    `paired over ${paired.positions} positions` +
+      (paired.dropped === 0 ? "" : ` (${paired.dropped} dropped, answered by one side only)`) +
+      `: ${one.label} minus ${other.label} is ${paired.meanDifference.toFixed(1)} cp per ` +
+      `position, 95% interval ${fixed(paired.interval)}`,
+  );
 }
 
 /** What each side did at its **Shortlist**, if it had one.
@@ -125,7 +176,8 @@ type Assessment = { side: Side; shortlists: ShortlistFigures | null; decider: st
  * summary, because that is the only one of the two files that records it.
  */
 function sideOf(dir: string): Assessment {
-  const metrics = metricsOf(readRows(readFileSync(join(dir, "rows.jsonl"), "utf8")));
+  const rows = readRows(readFileSync(join(dir, "rows.jsonl"), "utf8"));
+  const metrics = metricsOf(rows);
   const summary = readFileSync(join(dir, "summary.md"), "utf8");
 
   return {
@@ -135,6 +187,7 @@ function sideOf(dir: string): Assessment {
       suiteHash: provenance(summary, "suite hash", dir),
       acpl: metrics.acpl,
       interval: metrics.interval,
+      costs: costsOf(rows),
     },
     shortlists: metrics.shortlists,
     // Out of the summary and not out of the rows: which Decider ran is

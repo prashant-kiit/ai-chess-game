@@ -69,3 +69,39 @@ Changing the Judge changes the hash too — its engine build, depth and skill ar
 all recorded inside the file — which makes it a new Suite under a new name rather
 than a quiet reinterpretation of old numbers. `make assess` refuses a Suite whose
 recorded Judge is not the one it is about to run.
+
+## `main-800`, the Suite that can resolve a ply
+
+800 Positions — **exactly 400 with White to move and 400 with Black** — sampled
+one per game from 1548 over-the-board classical games, taken from 73 finished
+rounds of tournaments broadcast on Lichess and fetched 2026-12-19: national team
+leagues (Schachbundesliga, 1. Frauenbundesliga, 1. Bundesliga AUT, Allsvenskan,
+Eliteserien, 4NCL, sachy.cz Extraliga), the Bonabanco Wroclaw and Sunway Sitges
+2026 Swiss opens, and several smaller round-robins and opens.
+
+Same Judge, same filters, same fixed seed as `main`, and a new name because a
+Suite is never edited in place. 934 candidates filled it.
+
+**Why it exists.** `main`'s paired interval is about ±3 cp, and the changes
+`.scratch/stronger-search/` wanted to measure are that size or smaller, so they
+could not be told from nothing
+([`10`](../../.scratch/stronger-search/issues/10-the-suite-cannot-resolve-a-ply.md)).
+Resolution improves with the square root of the count: four times the Positions
+halves the interval, and one run's own interval went from ±9.6 cp on `main` to
+±4.9 cp here. **Use this one for comparing two Deciders**; `main` is kept for
+every number already recorded against it.
+
+**Rapid rounds hide inside classical tournaments.** A Lichess broadcast whose
+tour is `fideTC: standard` can still carry rapid or blitz tiebreak rounds, which
+are the time-scramble Positions these filters exist to exclude. Filtering tours
+by time control is not enough — filter rounds by name too.
+
+### `--count`
+
+```sh
+npm run build-suite -- --name <name> --count 800 --pgn games.pgn --source "..."
+```
+
+Even integers only: the Suite is filled half and half by **Colour**, and an odd
+count fills one side short. It defaults to 200, so `main` stays buildable by the
+command that built it.

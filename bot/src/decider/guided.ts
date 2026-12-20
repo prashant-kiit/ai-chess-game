@@ -24,7 +24,7 @@ import { Unusable } from "./failures.ts";
 import { type Message, answer, asking } from "./llm.ts";
 import { offeredMove } from "./offered.ts";
 import { question } from "./prompt.ts";
-import { Searching } from "./searching.ts";
+import { SEARCH_NAME, Searching } from "./searching.ts";
 import { offeredOf, shortlistedFor } from "./shortlisting.ts";
 import type { Choice, Decider, Setting, Shortlisted, Shortlisting } from "./types.ts";
 
@@ -39,8 +39,12 @@ export function guidedDecider(config: GuidedConfig, setting: Setting): Decider {
 
   return {
     // The gateway included, as `llm.ts` does: `main.ts` knows one Decider's
-    // config from another's only by this line.
-    name: `guided (${config.model}) via ${config.baseUrl}`,
+    // config from another's only by this line. The Search's version is in it
+    // too, because this Decider's strength is the model's choosing *and* the
+    // **Shortlist** it chose from — a Shortlist from a stronger Search is a
+    // different thing to choose between, and ADR-0019's reason for naming the
+    // budget applies to the engine behind it unchanged.
+    name: `guided (${config.model}, ${SEARCH_NAME}) via ${config.baseUrl}`,
 
     shortlisting: () => last,
 

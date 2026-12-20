@@ -125,7 +125,12 @@ function provenanceOf(
     source: suite.suite.source,
     sampling: suite.suite.sampling,
     decider: config.kind,
-    model: config.kind === "llm" ? config.model : null,
+    // **Every Decider with a model, and not just `llm`.** A `guided`
+    // Assessment whose provenance says `—` is a number nobody can attribute:
+    // its `acpl` is as much a property of the model that chose as of the
+    // Search that shortlisted, and the two `guided` runs of 2026-12-19 differ
+    // by 17.6 cp with nothing in either file saying what answered.
+    model: config.kind === "llm" || config.kind === "guided" ? config.model : null,
     skill: config.kind === "stockfish" ? config.skill : null,
     judge: `${JUDGE.engine} at skill ${JUDGE.skill}, depth ${JUDGE.depth}`,
     sha: gitSha(),

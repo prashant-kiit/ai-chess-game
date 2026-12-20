@@ -116,7 +116,7 @@ test("a BOT_PART nobody implements is refused with the ones that are", () => {
 test("a Decider nobody implements is refused with the ones that are", () => {
   assert.throws(
     () => configFrom({ ...MIGRATED, CANDIDATE_BOT_DECIDER: "lmm" }),
-    /CANDIDATE_BOT_DECIDER is not one of guided, llm, search, stockfish: lmm/,
+    /CANDIDATE_BOT_DECIDER is not one of guided, llm, oracle, search, stockfish: lmm/,
   );
 });
 
