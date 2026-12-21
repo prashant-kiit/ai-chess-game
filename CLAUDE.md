@@ -4,10 +4,12 @@
 
 - Be brief. No preamble, no recap of what I asked.
 - Use bullet points, not paragraphs.
-- Use simple English. Short words, short sentences.
-- Skip explanations unless I ask "why".
+- Use simple English. Short words, short sentences. Explain like I am new to the topic.
+- Give the reason for each answer or change, in one line.
+- Be objective. State facts and trade-offs, not opinions or praise. Say plainly when something is a guess, is untested, or failed.
 - Show code or a file path instead of describing it.
 - One-line summary after a change, not a walkthrough.
+- End with a `### Jargon` section: list every technical term used, one bullet each, with a plain-English meaning. Skip the section only if no jargon was used.
 
 ## Agent skills
 
