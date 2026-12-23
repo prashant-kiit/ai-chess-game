@@ -131,7 +131,10 @@ async function assessOne(
   } catch (error) {
     row.latencyMs = performance.now() - started;
     if (error instanceof Unusable) {
-      return { ...row, failure: "unusable", reason: error.message };
+      // The kind the throw site named, not a reading of the message: a rate
+      // derived by matching on `"not an offered move"` would be one string edit
+      // away from silently moving Positions between two columns (ADR-0023).
+      return { ...row, failure: error.kind, reason: error.message };
     }
     if (error instanceof Transient) {
       return { ...row, failure: "transient", reason: error.message };

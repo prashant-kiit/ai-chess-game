@@ -3,14 +3,16 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
-  "description": "A Playwright Bot that plays as a second User through the real UI. Throwaway — delete with bot/.",
+  "description": "A Playwright Bot that plays as a second User through the real UI. Throwaway \u2014 delete with bot/.",
   "scripts": {
     "start": "tsx src/main.ts",
     "assess": "tsx src/eval/main.ts",
     "build-suite": "tsx src/eval/build.ts",
     "compare": "tsx src/eval/compare.ts",
-    "test": "tsx --test src/*.test.ts src/decider/*.test.ts src/eval/*.test.ts",
-    "typecheck": "tsc --noEmit"
+    "test": "tsx --test src/*.test.ts src/decider/*.test.ts src/eval/*.test.ts src/training/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "build-sets": "tsx src/training/sets.ts",
+    "overlap": "tsx src/training/overlap.ts"
   },
   "dependencies": {
     "chess.js": "^1.4.0",

@@ -15,6 +15,10 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { DECIDER_NAMES, isDeciderKind } from "./decider/index.ts";
+// The Bot's own correction budget, imported rather than restated: two copies of
+// this number would be two budgets the day somebody changed one of them. The
+// import back into `llm.ts` is types only, so nothing cycles at run time.
+import { CORRECTIONS } from "./decider/llm.ts";
 import { PART_NAMES } from "./part/index.ts";
 
 /** Where `.env` is: the repo root, two levels up from `bot/src/`. */
@@ -76,6 +80,27 @@ export type GatewayConfig = {
    *  lives in the gateway's own environment and the Bot never sees it. */
   key: string;
   timeoutMs: number;
+  /** How many times an **Unusable** **Reply** is corrected before the Turn goes
+   *  back to the caller.
+   *
+   * **A setting, because the Bot and the bench want different answers.** A
+   * **Game** must produce a **Move**, so the Bot corrects; an **Assessment**
+   * exists to say what the **Decider** did, and a rate measured after two
+   * corrections is partly a measurement of correcting
+   * ([ADR-0023](../../docs/adr/0023-the-unusable-rate-is-measured-uncorrected-and-unmasked.md)).
+   * So the Bot's default is `CORRECTIONS` and the bench's is `0`, and neither
+   * reads the other's. */
+  corrections: number;
+  /** Whether the gateway is asked to make an **Illegal** **Reply** impossible,
+   *  by constraining what it may generate to the **Moves** that were offered.
+   *
+   * **Off by default, and off for the headline Assessment**, because a masked
+   * Decider's Illegal rate is zero whatever it knows about chess: the number
+   * stops distinguishing anything (ADR-0023). It is measured as a second arm,
+   * and the gap between the two arms is how much legality the Decider learned as
+   * against how much was enforced for it. Not every served model can be
+   * constrained; one that cannot says so rather than quietly answering freely. */
+  maskLegal: boolean;
 };
 
 export type DeciderConfig =
@@ -251,6 +276,12 @@ function readDecider(env: Env, part: string): DeciderConfig {
       // one saying 401 names itself more clearly than a guess here could.
       key: own(env, part, "DECIDER_KEY") ?? "",
       timeoutMs: numberFrom(env, `${partPrefix(part)}DECIDER_TIMEOUT_MS`, 20_000),
+      // The Bot's defaults. The bench overrides both in `eval/main.ts`, which
+      // is where the other half of ADR-0023 lives: a Game corrects because it
+      // must produce a Move, and an Assessment does not because it must report
+      // what happened.
+      corrections: numberFrom(env, `${partPrefix(part)}DECIDER_CORRECTIONS`, CORRECTIONS),
+      maskLegal: flagFrom(env, `${partPrefix(part)}DECIDER_MASK_LEGAL`),
     };
   }
 
@@ -348,6 +379,19 @@ function numberFrom(env: Env, key: string, fallback: number): number {
   // looks like the Bot ignoring the setting.
   if (!Number.isFinite(value) || value < 0) throw new Error(`${key} is not a number: ${raw}`);
   return value;
+}
+
+/** A `true`/`false` key, refused rather than defaulted for anything else.
+ *
+ * The stance `numberFrom` takes, for the same reason: a `MASK_LEGAL=yes` that
+ * silently reads as `false` is an **Assessment** whose arm nobody chose, and the
+ * whole point of the two arms is knowing which one produced a number. */
+function flagFrom(env: Env, key: string): boolean {
+  const raw = env[key];
+  if (raw === undefined || raw === "") return false;
+  if (raw === "true") return true;
+  if (raw === "false") return false;
+  throw new Error(`${key} is not true or false: ${raw}`);
 }
 
 function trimSlash(url: string): string {

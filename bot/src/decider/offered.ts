@@ -23,7 +23,7 @@ export function offeredMove(named: string, offered: readonly string[]): string {
   if (!offered.includes(move)) {
     // Said with what it answered, because "not offered" on its own leaves
     // nobody able to tell a prose reply from a hallucinated Move.
-    throw new Unusable(`not an offered move: ${JSON.stringify(named.slice(0, 120))}`);
+    throw new Unusable("illegal", `not an offered move: ${JSON.stringify(named.slice(0, 120))}`);
   }
   return move;
 }

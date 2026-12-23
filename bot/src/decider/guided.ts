@@ -21,7 +21,7 @@
 import type { DeciderConfig } from "../config.ts";
 import { log } from "../log.ts";
 import { Unusable } from "./failures.ts";
-import { type Message, answer, asking } from "./llm.ts";
+import { answer, asking, type Asking } from "./llm.ts";
 import { offeredMove } from "./offered.ts";
 import { question } from "./prompt.ts";
 import { SEARCH_NAME, Searching } from "./searching.ts";
@@ -54,7 +54,7 @@ export function guidedDecider(config: GuidedConfig, setting: Setting): Decider {
       // which is also why the LLM is shown this list and not the whole Shortlist,
       // and why this is the list the Assessment records.
       const offered = offeredOf(await searching.shortlist(choice), choice);
-      const { uci, ratified } = await guidedMove(offered, choice, gateway);
+      const { uci, ratified } = await guidedMove(offered, choice, gateway, config.corrections);
       last = shortlistedFor(offered, uci, ratified);
       return uci;
     },
@@ -88,7 +88,8 @@ export function guidedDecider(config: GuidedConfig, setting: Setting): Decider {
 export async function guidedMove(
   offered: readonly Shortlisted[],
   choice: Choice,
-  ask: (messages: Message[]) => Promise<string>,
+  ask: Asking,
+  corrections?: number,
 ): Promise<{ uci: string; ratified: boolean }> {
   const head = offered[0]?.uci ?? "";
 
@@ -103,6 +104,7 @@ export async function guidedMove(
       question(choice, offered),
       ask,
       spellings(offered),
+      corrections,
     );
     return { uci: offeredMove(named, choice.moves), ratified: false };
   } catch (error) {

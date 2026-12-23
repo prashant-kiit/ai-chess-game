@@ -40,6 +40,9 @@ test("a line mentioning bestmove later is not a bestmove line", () => {
 
 test("no move is unusable, not a null answer", () => {
   assert.throws(() => bestmoveFrom("bestmove (none)"), Unusable);
+  // Malformed: the line is a well-formed answer naming no Move, which is the
+  // Engine failing to answer rather than naming a Move nobody offered.
+  assert.throws(() => bestmoveFrom("bestmove (none)"), { kind: "malformed" });
   assert.throws(() => bestmoveFrom("bestmove 0000"), Unusable);
   assert.throws(() => bestmoveFrom("bestmove a1a1"), Unusable);
 });

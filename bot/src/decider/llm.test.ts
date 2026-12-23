@@ -86,6 +86,33 @@ test("a reply that names an offered Move is not asked about twice", async () => 
   assert.equal(asked.messages.length, 1);
 });
 
+test("a correction budget of zero throws the first Unusable, uncorrected", async () => {
+  // **The bench's default** (ADR-0023). One question, one **Reply**, and
+  // whatever the Reply was is what is counted: a **Malformed** or **Illegal**
+  // rate measured after two corrections is partly a measurement of correcting.
+  const { ask, asked } = gateway([
+    JSON.stringify({ move: "d5" }),
+    JSON.stringify({ move: "d5b6" }),
+  ]);
+
+  await assert.rejects(() => answer(OFFERED, "the question", ask, new Map(), 0), Unusable);
+  // Asked once, and not asked again with the Move it would have answered.
+  assert.equal(asked.messages.length, 1);
+});
+
+test("the Bot's budget is unchanged, and corrects as it always did", async () => {
+  // The other half of the same ADR: a **Game** must produce a **Move**, so the
+  // Bot corrects. `CORRECTIONS` is the default, so a caller that passes nothing
+  // behaves exactly as every caller did before the budget was a parameter.
+  const { ask, asked } = gateway([
+    JSON.stringify({ move: "d5" }),
+    JSON.stringify({ move: "d5b6" }),
+  ]);
+
+  assert.equal(await answer(OFFERED, "the question", ask, new Map(), CORRECTIONS), "d5b6");
+  assert.equal(asked.messages.length, 2);
+});
+
 test("an unusable reply is asked again, and the next answer stands", async () => {
   const { ask, asked } = gateway([
     JSON.stringify({ move: "d5" }),

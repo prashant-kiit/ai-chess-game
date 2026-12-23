@@ -32,7 +32,13 @@ export function bestmoveFrom(line: string): string | null {
   // does. A **Judge** is the one caller for which "no move" is an ordinary
   // answer, and it reads `bestmoveOf` instead.
   if (answer.move === null) {
-    throw new Unusable(`answered with no move: ${JSON.stringify(line.trim().slice(0, 120))}`);
+    // `malformed` and not `illegal`: the line is a well-formed answer that names
+    // no **Move** at all, which is the Engine failing to answer rather than
+    // naming a Move nobody offered.
+    throw new Unusable(
+      "malformed",
+      `answered with no move: ${JSON.stringify(line.trim().slice(0, 120))}`,
+    );
   }
   return answer.move;
 }

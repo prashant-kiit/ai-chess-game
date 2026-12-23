@@ -19,10 +19,36 @@ export class Transient extends Error {
   override readonly name = "Transient";
 }
 
-/** A reply that could not be used: not JSON, no Move in it, or a Move that was
- *  never offered. The caller logs the reason and asks again —
- *  `.scratch/llm-decider/spec.md#failing` counts an unusable reply as
- *  transient. */
+/** Which of the two kinds an **Unusable** **Reply** is.
+ *
+ * The distinction is the whole reason this is not one word (ADR-0023). A
+ * **Malformed** Reply named no **Move** at all and says the Decider did not
+ * answer the question it was asked; an **Illegal** Reply named a Move cleanly
+ * and named one that was never offered, which says the Decider answered and got
+ * the chess wrong. Collapsed into one rate the two cancel: a model that learns
+ * the output format while learning no chess posts a figure that looks like
+ * progress.
+ *
+ * **Illegal is the one failure an Engine cannot have.** A program generating its
+ * own Moves generates only legal ones, so there is no engine number to compare
+ * an Illegal rate against — which is why it is worth its own column.
+ */
+export type UnusableKind = "malformed" | "illegal";
+
+/** A **Reply** that could not be used: `malformed` for not JSON, no object or no
+ *  move field; `illegal` for a **Move** that was never offered. The caller logs
+ *  the reason and asks again — `.scratch/llm-decider/spec.md#failing` counts an
+ *  unusable reply as transient.
+ *
+ * The kind comes first because it is not optional: every throw site knows which
+ * of the two it is, and a default would let a new one be wrong silently. */
 export class Unusable extends Error {
   override readonly name = "Unusable";
+
+  constructor(
+    readonly kind: UnusableKind,
+    message: string,
+  ) {
+    super(message);
+  }
 }

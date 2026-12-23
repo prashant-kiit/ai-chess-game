@@ -14,10 +14,17 @@ import { appendFileSync } from "node:fs";
 import type { Value } from "../decider/types.ts";
 import type { Colour } from "../reading.ts";
 
-/** Why a Position has no **Cost**. Exactly the two a **Decider** may raise — a
- *  Judge's failure is not in here, because it ends the Assessment rather than
- *  being recorded against a Position (`decider/failures.ts`). */
-export type Failure = "transient" | "unusable";
+/** Why a Position has no **Cost**. The failures a **Decider** may raise, with
+ *  **Unusable** split into its two kinds (ADR-0023) — a Judge's failure is not in
+ *  here, because it ends the Assessment rather than being recorded against a
+ *  Position (`decider/failures.ts`).
+ *
+ * **`"unusable"` is legacy and is never written.** Every Assessment made before
+ * the split recorded the collapsed word, and those `rows.jsonl` files are still
+ * read by `compare.ts`. So the union keeps it: a row carrying it counts toward
+ * the Unusable rate and toward neither the Malformed nor the Illegal rate, and
+ * `summary.ts` says so rather than silently assigning it to one of them. */
+export type Failure = "transient" | "malformed" | "illegal" | "unusable";
 
 /** One Position's outcome. `null` on `chosen` and `cost` together: a Decider
  *  that did not answer has no Move to value. */

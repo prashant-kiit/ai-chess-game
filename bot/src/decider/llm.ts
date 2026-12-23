@@ -98,9 +98,11 @@ export type Message = { role: string; content: string };
  * header a local gateway must not be sent. What a Decider supplies is the
  * question; what this supplies is the asking.
  */
-export function asking(config: GatewayConfig): (messages: Message[]) => Promise<string> {
+export type Asking = (messages: Message[], allowed?: readonly string[]) => Promise<string>;
+
+export function asking(config: GatewayConfig): Asking {
   const endpoint = `${config.baseUrl}/chat/completions`;
-  return async (messages) => await ask(config, endpoint, messages);
+  return async (messages, allowed) => await ask(config, endpoint, messages, allowed);
 }
 
 export function llmDecider(config: LlmConfig): Decider {
@@ -112,7 +114,13 @@ export function llmDecider(config: LlmConfig): Decider {
     name: `llm (${config.model}) via ${config.baseUrl}`,
 
     async move(choice) {
-      return await answer(choice.moves, question(choice), gateway);
+      return await answer(
+        choice.moves,
+        question(choice),
+        gateway,
+        new Map(),
+        config.corrections,
+      );
     },
   };
 }
@@ -147,8 +155,9 @@ export function llmDecider(config: LlmConfig): Decider {
 export async function answer(
   offered: readonly string[],
   asked: string,
-  ask: (messages: Message[]) => Promise<string>,
+  ask: Asking,
   spellings: ReadonlyMap<string, string> = new Map(),
+  corrections: number = CORRECTIONS,
 ): Promise<string> {
   const messages: Message[] = [{ role: "user", content: asked }];
   // What counts as naming a Move, which is not the same list as what a
@@ -156,7 +165,10 @@ export async function answer(
   const named = [...offered, ...spellings.keys()];
 
   for (let correction = 0; ; correction += 1) {
-    const reply = await ask(messages);
+    // `named` and not `offered`: a caller that showed the model two spellings of
+    // one Move has offered both, and a masked run that allowed only one of them
+    // would forbid an answer the prompt invited.
+    const reply = await ask(messages, named);
     try {
       const move = moveFrom(reply, named);
       return spellings.get(move) ?? move;
@@ -164,7 +176,7 @@ export async function answer(
       // Only an unusable reply is worth correcting. Anything else is the
       // gateway or a premise, and saying "that is not a legal move" to a 500
       // would be nonsense.
-      if (!(error instanceof Unusable) || correction >= CORRECTIONS) throw error;
+      if (!(error instanceof Unusable) || correction >= corrections) throw error;
 
       log(`decider ${error.message}, correcting`);
       messages.push({ role: "assistant", content: reply });
@@ -238,12 +250,13 @@ async function ask(
   config: GatewayConfig,
   endpoint: string,
   messages: Message[],
+  allowed: readonly string[] | undefined,
 ): Promise<string> {
   let backoff = FIRST_BACKOFF_MS;
 
   for (let attempt = 1; ; attempt += 1) {
     try {
-      return await askOnce(config, endpoint, messages);
+      return await askOnce(config, endpoint, messages, allowed);
     } catch (error) {
       // Not a retry: the key, the model name or the gateway's address is
       // wrong, and asking again can only re-establish that.
@@ -264,6 +277,7 @@ async function askOnce(
   config: GatewayConfig,
   endpoint: string,
   messages: Message[],
+  allowed: readonly string[] | undefined,
 ): Promise<string> {
   const { model, key, timeoutMs } = config;
 
@@ -285,7 +299,7 @@ async function askOnce(
         // list in here of which models tolerate which value, which is the
         // provider knowledge the gateway exists to hold. So the model's own
         // default stands, and a Decider is not reproducible across Moves.
-        response_format: { type: "json_object" },
+        response_format: formatFor(config, allowed),
         messages,
       }),
       signal: AbortSignal.timeout(timeoutMs),
@@ -308,9 +322,49 @@ async function askOnce(
   };
   const text = body.choices?.[0]?.message?.content;
   if (typeof text !== "string" || text.trim() === "") {
-    throw new Unusable("answered with no content");
+    throw new Unusable("malformed", "answered with no content");
   }
   return text;
+}
+
+/** What the gateway is told the **Reply** must look like.
+ *
+ * Ordinarily a JSON object and nothing more: the model is shown the offered
+ * **Moves** in the prompt and is free to answer with something that is not one of
+ * them, which is the whole of what an **Illegal** rate measures.
+ *
+ * **Masked, it is a schema whose `move` is an enum of the offered Moves.** The
+ * gateway then cannot emit anything else, so the Illegal rate is zero by
+ * construction — which is why this is an arm and never the default (ADR-0023).
+ * Nothing here repairs a Reply and nothing here infers a Move: `parse.ts` and
+ * `offered.ts` are unchanged, and a masked run that somehow produces a Move
+ * nobody offered is still counted as Illegal rather than quietly accepted.
+ *
+ * A gateway that does not support `json_schema` answers 400, which `refuse`
+ * turns into a `Fatal` naming the model — the masked arm then does not exist for
+ * that model, said out loud rather than silently skipped.
+ */
+function formatFor(
+  config: GatewayConfig,
+  allowed: readonly string[] | undefined,
+): Record<string, unknown> {
+  if (!config.maskLegal || allowed === undefined || allowed.length === 0) {
+    return { type: "json_object" };
+  }
+
+  return {
+    type: "json_schema",
+    json_schema: {
+      name: "move",
+      strict: true,
+      schema: {
+        type: "object",
+        properties: { move: { type: "string", enum: [...allowed] } },
+        required: ["move"],
+        additionalProperties: false,
+      },
+    },
+  };
 }
 
 /** Turn a refusal into the right kind of failure, and say which it was. */

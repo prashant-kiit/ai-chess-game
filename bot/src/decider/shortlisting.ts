@@ -42,7 +42,14 @@ export function offeredOf(shortlist: Shortlist, choice: Choice): Shortlisted[] {
 
   const offered = shortlist.moves.filter((move) => choice.moves.includes(move.uci));
   if (offered.length === 0) {
+    // `illegal`, and it is the **Search** that was wrong rather than a chooser:
+    // every Move here was named cleanly and none of them was offered, which is
+    // the same failure the word describes wherever else it is thrown. Rare
+    // enough that collapsing it into the chooser's rate would not mislead, and
+    // split anyway, because a kind inferred from which file threw is a kind
+    // nobody can read off a row.
     throw new Unusable(
+      "illegal",
       `no shortlisted move is still offered: ${shortlist.moves.map((move) => move.uci).join(" ") || "(empty shortlist)"}`,
     );
   }

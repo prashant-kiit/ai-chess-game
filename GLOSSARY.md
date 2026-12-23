@@ -193,6 +193,22 @@ _Avoid_: score, rating, opinion, evaluation, judgement — an **Evaluation** is 
 How much worse a chosen **Move** left a **Position** than the best **Move** would have, as a **Judge** values both from the chooser's own **Colour**. The best Move costs nothing and no Cost is negative. Centipawns are how a Cost is written down, never what it is — `cp` for one Cost and `acpl` for a mean, named after the unit the way `fen` and `uci` are named after their notations.
 _Avoid_: loss, error, regret, delta, eval drop, centipawn loss — the last names the encoding, not the concept.
 
+**Reply**:
+What a **Decider** answered when it was asked, before anything is known about it. A Reply is not a **Move** and may never become one — only an offered, legal action is a Move — so a Reply is the one thing in this model that is allowed to be wrong. Every Reply is either a **Move** or **Unusable**, and a **Cost** exists only for the first kind.
+_Avoid_: answer, response, output, prediction, completion, guess
+
+**Unusable**:
+A **Reply** that named no **Move** the **Decider** was offered. It is never reported as one number, because it is always one of two things that mean opposite things about a Decider: **Malformed**, which is a Decider that did not answer the question, or **Illegal**, which is a Decider that answered it and got the chess wrong. A rate over an **Assessment** counts Unusable Replies against every **Position** in the **Suite** and never against only the ones that produced a Move: a Reply that was not a Move is something the Decider did, not a Position that went missing.
+_Avoid_: invalid, bad reply, failure, error, miss — a Decider that did not answer at all has not produced a Reply and so cannot produce an Unusable one.
+
+**Malformed**:
+An **Unusable** **Reply** that named no **Move** at all — nothing a Move could be read out of, or a Move written in a notation that was never put in front of the **Decider**. A Malformed Reply says the Decider did not answer the question it was asked, and says nothing whatever about its chess.
+_Avoid_: unparseable, syntax error, bad JSON, garbage — JSON is one shape a Reply may arrive in and not what the concept is about.
+
+**Illegal**:
+An **Unusable** **Reply** that named a **Move** cleanly, in the notation it was asked for, and named one that was never offered. The **Decider** answered the question and got the chess wrong. It is the one failure an **Engine** cannot have — a program generating its own Moves generates only legal ones — which is why it is reported in every **Assessment** rather than merely logged: a Decider's Illegal rate is a measurement no engine has an equivalent of.
+_Avoid_: invalid move, hallucination, blunder — an expensive **Move** is still a Move and this is not one.
+
 **Oracle**:
 A **Decider** that plays the **Shortlisted** **Move** the **Judge** values best — a ceiling, and not a player. It chooses, which is what makes it a Decider, and it chooses by consulting the very thing that scores the **Assessment**, which is why its `acpl` is never a claim about how strongly anything plays and why it is refused outside an Assessment. What it is *for* is that number: the **Cost** a Decider choosing from the same Shortlist would have paid had it always chosen right. So the distance from a real Decider's `acpl` down to an Oracle's is everything any chooser could still win, and the distance from an Oracle's down to zero is what no chooser can reach, because the **Search** never offered it.
 _Avoid_: ground truth, upper bound, perfect play, cheating decider, best case — an Oracle is bounded by the Shortlist it was given, so it is not perfect play and not an upper bound on chess. Also avoid calling an Oracle's number *the* ceiling without saying whose: it is the ceiling of one Search's Shortlist and moves whenever the Search does.

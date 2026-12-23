@@ -9,7 +9,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { Row } from "./rows.ts";
+import type { Failure, Row } from "./rows.ts";
 import { type Side, comparisonOf, intervalOf, metricsOf, overlap } from "./stats.ts";
 
 /** A Position the Decider answered. */
@@ -28,7 +28,7 @@ function answered(index: number, cost: number, latencyMs = 100, chosen = "e2e4")
 }
 
 /** One it did not. */
-function failed(index: number, failure: "unusable" | "transient"): Row {
+function failed(index: number, failure: Failure): Row {
   return { ...answered(index, 0), chosen: null, cost: null, failure, reason: "because" };
 }
 
@@ -75,7 +75,7 @@ test("cost metrics are over answered positions, failure rates over all of them",
     answered(0, 0),
     answered(1, 100),
     answered(2, 400),
-    failed(3, "unusable"),
+    failed(3, "illegal"),
     failed(4, "transient"),
   ]);
 
@@ -89,6 +89,32 @@ test("cost metrics are over answered positions, failure rates over all of them",
   // One of five, because an unusable answer is a thing the Decider did.
   assert.equal(metrics.unusableRate, 1 / 5);
   assert.equal(metrics.transientRate, 1 / 5);
+});
+
+test("malformed and illegal are counted apart, and together in the total", () => {
+  const metrics = metricsOf([
+    answered(0, 0),
+    failed(1, "malformed"),
+    failed(2, "illegal"),
+    failed(3, "illegal"),
+  ]);
+
+  // The whole point of the split: a Decider that did not answer the question
+  // and a Decider that answered it and got the chess wrong are two findings,
+  // and one number cannot carry both (ADR-0023).
+  assert.equal(metrics.malformedRate, 1 / 4);
+  assert.equal(metrics.illegalRate, 2 / 4);
+  assert.equal(metrics.unusableRate, 3 / 4);
+});
+
+test("a legacy unusable row counts in the total and in neither half", () => {
+  // Written by an Assessment made before the split. Assigning it to one of the
+  // two halves would be inventing a fact about a run nobody can go back to.
+  const metrics = metricsOf([answered(0, 0), failed(1, "unusable")]);
+
+  assert.equal(metrics.malformedRate, 0);
+  assert.equal(metrics.illegalRate, 0);
+  assert.equal(metrics.unusableRate, 1 / 2);
 });
 
 test("top-1 match counts the judge's best move, over answered positions", () => {

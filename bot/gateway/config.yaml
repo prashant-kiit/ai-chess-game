@@ -41,6 +41,57 @@ model_list:
       model: ollama/llama3.2:3b
       api_base: http://host.docker.internal:11434
 
+  # --- the curve's origin: the base model, untrained ---
+  #
+  # Qwen3-0.6B **base**, not instruct. The zero point of the data-scaling curve
+  # in .scratch/searchless-fine-tune/: every later checkpoint is read against
+  # this Assessment, so it is the one entry in here whose identity has to be
+  # exact.
+  #
+  # **Base and not instruct, and the two are one character apart on Hugging
+  # Face.** ggml-org/Qwen3-0.6B-GGUF is the post-trained model;
+  # ggml-org/Qwen3-0.6B-Base-GGUF is the base. The work ahead teaches one output
+  # format over many examples, and instruct-tuning is a prior to fight, so the
+  # Base repo is the one named here — check the tag before trusting a number.
+  #
+  # **Served by mlx_lm and not by Ollama, and that is the load-bearing line.**
+  # The checkpoints are MLX LoRA adapters, which Ollama cannot load, so they are
+  # served by `mlx_lm.server`. A base model served from a GGUF by Ollama beside
+  # checkpoints served from safetensors by MLX would be the exact mistake
+  # ADR-0012 records: same weights, different engine, different tokens — a
+  # different **Decider**, and a curve whose zero point is on the other side of
+  # that line measures the serving stack as much as the data.
+  #
+  # So every point of the curve, the origin included, comes through one server:
+  #
+  #     training/.venv/bin/python -m mlx_lm server --port 8080 \
+  #         --model Qwen/Qwen3-0.6B-Base
+  #
+  # `ollama pull hf.co/ggml-org/Qwen3-0.6B-Base-GGUF:BF16` was how this was first
+  # tried and is **not** what the numbers come from. The Ollama copy is harmless
+  # and can be deleted.
+  #
+  # api_key is a placeholder because LiteLLM's OpenAI route requires the field;
+  # mlx_lm's server wants none.
+  - model_name: qwen3-0.6b-base
+    litellm_params:
+      model: openai/Qwen/Qwen3-0.6B-Base
+      api_base: http://host.docker.internal:8080/v1
+      api_key: dummy
+
+  # --- the checkpoints, once there are any ---
+  #
+  # Named `qwen3-0.6b-lora-<positions>`: `qwen3-0.6b-lora-1k`, `-10k`, `-100k`,
+  # plus `qwen3-0.6b-full-10k` for the adapter control in issue 08. Chosen now
+  # rather than improvised later so that the Assessments' provenance lines sort
+  # and read in the order of the curve, and so that a file nobody can reproduce
+  # never carries a name like `qwen3-tuned-v2`.
+  #
+  # Each is one entry here and one `mlx_lm.server` on its own port, started with
+  # `--adapter-path training/adapters/<point>/adapter`. Nothing in `bot/src`
+  # changes: the Decider is the `llm` Decider with an unchanged prompt
+  # (ADR-0025), so a checkpoint is a model name and a port.
+
   # --- the same weights on the EC2 box, served by vLLM ---
   #
   # Not llama3.2:3b. Same weights, bf16 safetensors instead of a Q4_K_M GGUF, a

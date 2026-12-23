@@ -35,6 +35,44 @@ import { type Provenance, summaryOf } from "./summary.ts";
 import { type Loaded, loadSuite } from "./suite.ts";
 import { fold } from "./verdicts.ts";
 
+/** How many corrections the **bench** allows, which is not how many the **Bot**
+ *  allows.
+ *
+ * Zero by default: one question, one **Reply**, and whatever the Reply was is
+ * what is counted
+ * ([ADR-0023](../../../docs/adr/0023-the-unusable-rate-is-measured-uncorrected-and-unmasked.md)).
+ * The **Bot** keeps `CORRECTIONS` and keeps correcting, because a **Game** must
+ * produce a **Move**; an **Assessment** exists to say what the **Decider** did,
+ * and a rate measured after two corrections is partly a measurement of
+ * correcting. `BOT_ASSESS_CORRECTIONS` raises it, for the corrected arm.
+ */
+const ASSESS_CORRECTIONS = 0;
+
+/** The bench's own two keys, and the only place they are read.
+ *
+ * Not part-prefixed and deliberately so: an **Assessment** logs nobody in, so
+ * there is no **Part** whose keys these could be. They override what
+ * `readDeciderFor` built, which is the Bot's configuration, so that one `.env`
+ * serves both and neither reads the other's defaults.
+ */
+function benched(config: DeciderConfig): DeciderConfig {
+  if (config.kind !== "llm" && config.kind !== "guided") return config;
+
+  const corrections = Number(process.env.BOT_ASSESS_CORRECTIONS ?? ASSESS_CORRECTIONS);
+  if (!Number.isInteger(corrections) || corrections < 0) {
+    throw new Fatal(
+      `BOT_ASSESS_CORRECTIONS is not a whole number of corrections: ${process.env.BOT_ASSESS_CORRECTIONS}`,
+    );
+  }
+
+  const masking = process.env.BOT_ASSESS_MASK_LEGAL ?? "false";
+  if (masking !== "true" && masking !== "false") {
+    throw new Fatal(`BOT_ASSESS_MASK_LEGAL is not true or false: ${masking}`);
+  }
+
+  return { ...config, corrections, maskLegal: masking === "true" };
+}
+
 /** `bot/`, two levels up from `bot/src/eval/`. */
 const BOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -93,7 +131,7 @@ async function main(): Promise<void> {
  *  the **Verdict** fold at the end. The only mode that measures latency for a
  *  Decider that has one. */
 async function runWhole(name: string, part: string): Promise<void> {
-  const config = readDeciderFor(part);
+  const config = benched(readDeciderFor(part));
   const suite = checked(name);
   // **An Assessment**, which is what the `search` Decider replays no history
   // for: its **Positions** are unrelated to each other. The budget is the same
@@ -117,7 +155,7 @@ async function runWhole(name: string, part: string): Promise<void> {
  * eight times), the one results directory, the fold, and `summary.md`.
  */
 async function runParent(name: string, part: string, shards: number): Promise<void> {
-  const config = readDeciderFor(part);
+  const config = benched(readDeciderFor(part));
   const suite = checked(name);
   log(`suite ${name} (${suite.positions.length} positions), decider ${config.kind}, ${shards} shards`);
 
@@ -175,7 +213,7 @@ async function runParent(name: string, part: string, shards: number): Promise<vo
  * (ADR-0021).
  */
 async function runShard(name: string, part: string, shard: Shard): Promise<void> {
-  const config = readDeciderFor(part);
+  const config = benched(readDeciderFor(part));
   const suite = checked(name);
   const decider = deciderFrom(config, "assessment");
 
@@ -329,6 +367,10 @@ function provenanceOf(
     // by 17.6 cp with nothing in either file saying what answered.
     model: config.kind === "llm" || config.kind === "guided" ? config.model : null,
     skill: config.kind === "stockfish" ? config.skill : null,
+    // Both, for every Decider that asks an LLM. A `search` or `stockfish`
+    // Assessment reports `—`: it has no Reply to correct and nothing to mask.
+    corrections: config.kind === "llm" || config.kind === "guided" ? config.corrections : null,
+    masking: config.kind === "llm" || config.kind === "guided" ? config.maskLegal : null,
     judge: `${JUDGE.engine} at skill ${JUDGE.skill}, depth ${JUDGE.depth}`,
     sha: gitSha(),
     chessJs: chessJsVersion(),

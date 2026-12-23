@@ -1,0 +1,14 @@
+{
+  "set": "/tmp/claude-501/-Users-prashant-Desktop-Project-ai-chess-game/67172a99-5d82-4802-9bc4-ba73987224fa/scratchpad/real/sets-final/train-1k.jsonl",
+  "trainExamples": 1000,
+  "validExamples": 500,
+  "model": "Qwen/Qwen3-0.6B-Base",
+  "rank": 16,
+  "layers": 16,
+  "batch": 4,
+  "maxSeq": 1024,
+  "learningRate": 1e-05,
+  "steps": 2000,
+  "evalEvery": 50,
+  "arm": "selected-on-held-out-loss"
+}

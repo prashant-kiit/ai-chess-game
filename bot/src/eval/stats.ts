@@ -12,7 +12,7 @@
  */
 
 import { seeded } from "./random.ts";
-import type { Row } from "./rows.ts";
+import type { Failure, Row } from "./rows.ts";
 
 /** A **Cost** above this is a blunder. One number, not a curve: the point is to
  *  say how often the Decider threw something away, and three pawns is the line
@@ -54,9 +54,24 @@ export type Metrics = {
   interval: Interval | null;
   /** Share of answered Positions whose Cost was above `BLUNDER_CP`. */
   blunderRate: number | null;
+  /** Share of all Positions whose **Reply** named no **Move** at all — not JSON,
+   *  no object, no move field, or an **Engine** line naming no Move. Says the
+   *  **Decider** did not answer the question it was asked, and says nothing about
+   *  its chess (ADR-0023). */
+  malformedRate: number | null;
+  /** Share of all Positions whose **Reply** named a **Move** cleanly and named
+   *  one that was never offered. Says the Decider answered and got the chess
+   *  wrong — **the one failure an Engine cannot have**, which is why it is worth
+   *  its own column (ADR-0023). */
+  illegalRate: number | null;
   /** Share of all Positions answered with something that was not an offered
-   *  Move. Over all Positions, because an unusable answer is a thing the
-   *  Decider did and not a Position that went missing. */
+   *  Move: `malformedRate` and `illegalRate` together, plus any legacy
+   *  `"unusable"` row from an Assessment made before the split.
+   *
+   * **Kept, and kept meaning what it meant**, so that every Assessment already
+   * on disk stays readable against a new one on this line at least. Over all
+   * Positions, because an unusable answer is a thing the Decider did and not a
+   * Position that went missing. */
   unusableRate: number | null;
   /** Share of all Positions the Decider could not answer at all. */
   transientRate: number | null;
@@ -134,7 +149,16 @@ export function metricsOf(rows: readonly Row[], measuresLatency = true): Metrics
     medianCost: medianOf(costs),
     interval: intervalOf(costs),
     blunderRate: shareOf(costs.filter((cost) => cost > BLUNDER_CP).length, costs.length),
-    unusableRate: shareOf(rows.filter((row) => row.failure === "unusable").length, rows.length),
+    malformedRate: shareOf(countOf(rows, "malformed"), rows.length),
+    illegalRate: shareOf(countOf(rows, "illegal"), rows.length),
+    // The sum, and the legacy word with it. A row carrying `"unusable"` was
+    // written before the split and cannot be assigned to either half without
+    // inventing a fact, so it counts here and in neither of the two above —
+    // `summary.ts` says so rather than leaving a reader to find the gap.
+    unusableRate: shareOf(
+      countOf(rows, "malformed") + countOf(rows, "illegal") + countOf(rows, "unusable"),
+      rows.length,
+    ),
     transientRate: shareOf(rows.filter((row) => row.failure === "transient").length, rows.length),
     medianLatencyMs: measuresLatency ? medianOf(answered.map((row) => row.latencyMs)) : null,
     top1: shareOf(answered.filter((row) => row.chosen === row.best).length, answered.length),
@@ -215,6 +239,11 @@ export function intervalOf(sample: readonly number[]): Interval | null {
   return { low: percentileOf(means, TAIL), high: percentileOf(means, 1 - TAIL) };
 }
 
+
+/** How many rows failed this way. */
+function countOf(rows: readonly Row[], failure: Failure): number {
+  return rows.filter((row) => row.failure === failure).length;
+}
 
 /** A Position the Decider answered with an offered Move, which is the only kind
  *  that has a Cost. Narrows, so `row.cost` below needs no assertion. */

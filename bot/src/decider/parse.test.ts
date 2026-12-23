@@ -29,6 +29,11 @@ test("a Move that was not offered is a failure, not corrected to a near one", ()
   // `e2e4` is offered and this is one character off it. Mapping it there would
   // put a Move on the board that nothing chose.
   assert.throws(() => moveFrom(JSON.stringify({ move: "e2e5" }), OFFERED), Unusable);
+  // **Illegal**: a Move named cleanly, in the notation asked for, that was never
+  // offered. The one failure an Engine cannot have.
+  assert.throws(() => moveFrom(JSON.stringify({ move: "e2e5" }), OFFERED), {
+    kind: "illegal",
+  });
 });
 
 test("a promotion with no piece on it was not offered either", () => {
@@ -43,6 +48,11 @@ test("prose around the JSON is a reply that did not do as it was asked", () => {
 
 test("malformed JSON is unusable", () => {
   assert.throws(() => moveFrom('{"move": "e2e4"', OFFERED), Unusable);
+  // **Malformed and not Illegal**: a reply that is not JSON named no Move at
+  // all, so it says nothing about the Decider's chess (ADR-0023). The kind is
+  // asserted here and in `offered.test.ts` because it is what the two rates in
+  // `summary.md` are computed from.
+  assert.throws(() => moveFrom('{"move": "e2e4"', OFFERED), { kind: "malformed" });
 });
 
 test("the wrong field is unusable", () => {

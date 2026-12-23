@@ -134,10 +134,17 @@ test("the Search Decider reads no keys at all", () => {
   assert.deepEqual(config.decider, { kind: "search" });
 });
 
-test("the guided Decider reads the LLM's four keys and no new ones", () => {
+test("the guided Decider reads the LLM's keys and no new ones", () => {
   // The whole of its config, and the reason `.env` needs nothing added to run
   // it: it reaches the same gateway with a different question. No window key,
   // no candidate count, no node budget.
+  //
+  // **Six keys now, and it was four.** `corrections` and `maskLegal` were added
+  // for the bench (ADR-0023) and both LLM Deciders read them, which keeps the
+  // invariant this test exists for: `guided` reads nothing `llm` does not. They
+  // are not strength dials in the sense ADR-0015 forbids, but they do change a
+  // number, which is exactly why ADR-0023 puts both in the provenance table
+  // beside the Suite hash rather than leaving them to be inferred.
   const config = configFrom({
     ...MIGRATED,
     CANDIDATE_BOT_DECIDER: "guided",
@@ -151,6 +158,10 @@ test("the guided Decider reads the LLM's four keys and no new ones", () => {
     model: "llama3.2-3b",
     key: "",
     timeoutMs: 20_000,
+    // The Bot's defaults: it corrects, because a Game must produce a Move, and
+    // it masks nothing. The bench overrides both.
+    corrections: 2,
+    maskLegal: false,
   });
 });
 

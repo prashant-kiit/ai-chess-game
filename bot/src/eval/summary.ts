@@ -26,6 +26,17 @@ export type Provenance = {
   model: string | null;
   /** `Skill Level`, for a `stockfish`; `null` for anything that has none. */
   skill: number | null;
+  /** How many corrections the bench allowed after an **Unusable** **Reply**, and
+   *  whether generation was constrained to the offered **Moves**. `null` for a
+   *  **Decider** that asks no LLM and so has neither.
+   *
+   * **As load-bearing as the Suite hash.** Two Assessments at different settings
+   * are not comparable on the Unusable family of metrics at all: zero
+   * corrections and two corrections are two different questions put to the same
+   * model, and a masked arm's **Illegal** rate is zero whatever the model knows
+   * (ADR-0023). */
+  corrections: number | null;
+  masking: boolean | null;
   /** The **Judge**: its engine build, depth and skill, all fixed in code. */
   judge: string;
   /** The repo's git SHA, or a note saying it could not be read. */
@@ -66,6 +77,11 @@ export function summaryOf(provenance: Provenance, metrics: Metrics): string {
       ["decider", provenance.decider],
       ["model", provenance.model ?? "—"],
       ["skill", provenance.skill === null ? "—" : String(provenance.skill)],
+      ["corrections", provenance.corrections === null ? "—" : String(provenance.corrections)],
+      [
+        "legality masking",
+        provenance.masking === null ? "—" : provenance.masking ? "on" : "off",
+      ],
       ["judge", provenance.judge],
       ["config block", `PART=${provenance.part}`],
       ["shards", String(provenance.shards)],
@@ -81,7 +97,9 @@ export function summaryOf(provenance: Provenance, metrics: Metrics): string {
       ["95% interval", interval(metrics)],
       ["median cost", centipawns(metrics.medianCost)],
       [`blunder rate (cost > ${BLUNDER_CP})`, percent(metrics.blunderRate)],
-      ["unusable rate", percent(metrics.unusableRate)],
+      ["malformed rate", percent(metrics.malformedRate)],
+      ["illegal rate", percent(metrics.illegalRate)],
+      ["unusable rate (the two together)", percent(metrics.unusableRate)],
       ["transient rate", percent(metrics.transientRate)],
       [
         "median latency",
@@ -94,6 +112,25 @@ export function summaryOf(provenance: Provenance, metrics: Metrics): string {
     "**Move**. The Cost metrics are over those; the unusable and transient rates",
     "are over all of them, because an answer that was not a Move is a thing the",
     "Decider did and not a Position that went missing.",
+    "",
+    "**Malformed and Illegal are two different findings.** A **Malformed**",
+    "**Reply** named no **Move** at all — not JSON, no object, no move field — and",
+    "says the **Decider** did not answer the question it was asked, which is a fact",
+    "about its output format and not about its chess. An **Illegal** Reply named a",
+    "Move cleanly, in the notation it was asked for, and named one that was never",
+    "offered: the Decider answered and got the chess wrong. Collapsed into one",
+    "number the two cancel, and a Decider learning the format while learning no",
+    "chess posts a figure that looks like progress (ADR-0023).",
+    "",
+    "**An Illegal rate has no engine equivalent.** A program that generates its",
+    "own Moves generates only legal ones, so there is nothing to compare this",
+    "column against outside Deciders that are asked rather than searched.",
+    "",
+    "A row from an **Assessment** made before the two were split carries the older",
+    "collapsed word. It counts in the total and in neither half, because assigning",
+    "it to one of them would be inventing a fact — so an older Assessment reads",
+    "`0.0%` on both halves beside a non-zero total, and that is the file saying it",
+    "does not know, not the Decider having been perfect.",
     "",
     ...(metrics.medianLatencyMs === null
       ? [

@@ -28,16 +28,16 @@ function parsed(text: string): unknown {
   try {
     return JSON.parse(text) as unknown;
   } catch {
-    throw new Unusable(`not JSON: ${JSON.stringify(text.slice(0, 120))}`);
+    throw new Unusable("malformed", `not JSON: ${JSON.stringify(text.slice(0, 120))}`);
   }
 }
 
 /** The `move` field, cased and padded however the model wrote it —
  *  `offeredMove` is what tidies it. */
 function namedMove(reply: unknown): string {
-  if (typeof reply !== "object" || reply === null) throw new Unusable("reply is not an object");
+  if (typeof reply !== "object" || reply === null) throw new Unusable("malformed", "reply is not an object");
 
   const value = (reply as Record<string, unknown>).move;
-  if (typeof value !== "string") throw new Unusable("reply has no move");
+  if (typeof value !== "string") throw new Unusable("malformed", "reply has no move");
   return value;
 }
