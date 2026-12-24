@@ -372,3 +372,29 @@ vllm-check: ## Check the tunnel is up and the box serves the model the Decider a
 		exit 1; \
 	fi; \
 	echo "the box is serving $$model"
+
+# --- the training toolchain (training/) -------------------------------------
+#
+# Deliberately plain `python3`, not the repo's venv and not a GPU: the whole
+# point of these suites is that they run anywhere, in CI and on a laptop with
+# no torch installed (ADR-0026). Nothing in here trains anything.
+
+.PHONY: training-test
+training-test: ## Run the training toolchain's test suites (no GPU, no torch needed)
+	python3 -I training/test_v6.py
+	python3 -I training/test_train.py
+	python3 -I training/test_publish.py
+	python3 -I training/test_kaggle_run.py
+
+# One curve point, started on Kaggle's free GPU and running headless:
+#   make train-point POINT=10k SET=sets/train-10k.jsonl VALID=sets/held-out.jsonl
+# Add DRY=--dry-run to stage and print without uploading anything.
+.PHONY: train-point train-status train-fetch
+train-point: ## Start a curve point on Kaggle: make train-point POINT=10k SET=... VALID=...
+	python3 -I training/kaggle_run.py --point $(POINT) --set $(SET) --valid $(VALID) $(DRY)
+
+train-status: ## Ask Kaggle how a point's run is going: make train-status POINT=10k
+	python3 -I training/kaggle_run.py --point $(POINT) --status
+
+train-fetch: ## Download a finished point: make train-fetch POINT=10k
+	python3 -I training/kaggle_run.py --point $(POINT) --fetch

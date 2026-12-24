@@ -237,3 +237,20 @@ tasks.md
 # the parent folds them into the tracked cache when the run ends (ADR-0022).
 # A pending file that outlives a crash is folded in by the next run.
 bot/eval/verdicts/.pending-*
+
+# Produced by training/publish.py from a tracked adapter and a named base
+# model, and reproducible from both: ~1.2 GB of merged weights and a GGUF a
+# point, against a laptop's free space. The adapter, the Modelfile and the
+# manifest are what a point *is*, and those are tracked.
+training/adapters/*/merged/
+training/adapters/*/*.gguf
+# The trainer's own copy of the sets it was fed, with the auditing keys
+# dropped. Provenance, but the 100k point's copy is tens of MB and the set it
+# came from already carries a sha256 in the manifest.
+training/adapters/*/data/
+training/adapters/*/checkpoints/
+
+# Where training/kaggle_run.py stages its two uploads. Regenerated on every
+# run from the repo's own train.py and the sets, so there is nothing in it
+# that is not already tracked or already somewhere else.
+.kaggle-run/

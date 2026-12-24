@@ -42,3 +42,36 @@ generator emits — and buys the one thing the work is for.
 - **Freeze the prompt in the training data and let `llm.ts` drift.** Rejected:
   the prompt would then exist in two places, and the first edit to either silently
   ends the comparison. `question()` is the one copy, and the generator calls it.
+
+## Amended: the stack beneath the pin changed, the pin did not
+
+[ADR-0026](./0026-the-training-stack-is-os-neutral.md) replaced the Apple-only
+toolchain this ADR was written over — `mlx_lm.lora` for training, `mlx_lm.server`
+for serving — with PyTorch, `peft` and `trl` for training and Ollama for serving.
+
+**Everything this ADR pins is unchanged**, and is pinned in `training/train.py`
+exactly as it was in the removed `training/lora.py`: rank 16, scale 20.0,
+dropout 0.0, the top 16 of Qwen3-0.6B's 28 layers, batch 4, max sequence 1024,
+learning rate 1e-5, every point of the curve, constants rather than flags. The
+prompt is still `question()`'s own output, the Decider is still the `llm`
+Decider, and a checkpoint is still a line in `bot/gateway/config.yaml`.
+
+Two translations were needed and neither is a change of policy:
+
+- **`scale` is `lora_alpha`.** The same number under `peft`'s name for it.
+- **"16 layers" became a list of layers, not a count.** `mlx_lm`'s
+  `--num-layers 16` meant *the last* 16; `peft` takes an explicit set of modules
+  to transform. `train.py` resolves layers 12–27 and records the indices, because
+  passing a count and letting a library choose which sixteen would quietly change
+  what an adapter is.
+
+Two values are now pinned here that `mlx_lm` only had as defaults, because they
+define the adapter as much as the rank does and a default that moves between
+releases moves a curve point with it: the target projections (`q_proj`, `v_proj`
+inside each adapted layer) and whether the loss covers the completion alone
+(`completion_only_loss: false`, matching the removed trainer's `mask_prompt`).
+
+And one thing this ADR implied but could not enforce is now enforced: **the
+pinned values are read back from the library and the run fails loudly on a
+mismatch.** This ADR's pin was written into a manifest once while the trainer
+ran at the library's default rank of 8. See ADR-0026, *Consequences*.
