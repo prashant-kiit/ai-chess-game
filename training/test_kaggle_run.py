@@ -55,6 +55,11 @@ check("it is a script, not a notebook", meta["kernel_type"], "script")
 check("it runs run.py", meta["code_file"], "run.py")
 check("the sets are mounted as its input", meta["dataset_sources"], ["me/sets"])
 check("nothing is mounted that was not asked for", meta["kernel_sources"], [])
+# Regression, 2026-12-25: a prose title put the first real run at the slug
+# `ai-chess-searchless-fine-tune-0010k` while --status asked after
+# `ai-chess-train-0010k`. Kaggle names the kernel after the TITLE and only
+# warns about the mismatch, so the title has to be the slug.
+check("the title slugifies to the id", meta["title"], "ai-chess-train-0010k")
 check(
     "a resume names the prior run as a source",
     kaggle_run.kernel_metadata("me/k", "me/sets", point="0010k",
@@ -76,8 +81,12 @@ script = kaggle_run.kernel_script(
 )
 check("it pins trl rather than taking latest",
       f'"trl=={kaggle_run.TRL}"' in script, True)
+# The mount path is `/kaggle/input/datasets/<owner>/<slug>`, measured from the
+# manifest of the 2026-12-25 run rather than assumed.
 check("it reads the sets out of the mounted dataset",
-      '/kaggle/input/sets' in script, True)
+      '/kaggle/input/datasets/sets' in script, True)
+check("and it looks for the trainer before trusting that path",
+      'glob.glob("/kaggle/input/**/train.py", recursive=True)' in script, True)
 check("it calls the trainer rather than reimplementing it", "from train import main" in script, True)
 check("it writes where --fetch looks", '"/kaggle/working/0010k"' in script, True)
 check("it stops early if the session came up without a GPU",
@@ -93,9 +102,17 @@ check(
 
 # **The one that matters.** Every pinned hyperparameter lives in train.py; a
 # kernel that named one would be a second place to set it.
+#
+# Comments are stripped before the search, and deliberately: a value in a
+# comment configures nothing, and the first version of this check failed on a
+# comment citing `torchao 0.16.0`, whose digits contain both RANK and LAYERS.
+# The guard is about what the kernel *sets*, so it reads the kernel's code.
+code = "\n".join(
+    line for line in script.splitlines() if not line.lstrip().startswith("#")
+)
 for name in ("RANK", "SCALE", "DROPOUT", "LAYERS", "BATCH", "MAX_SEQ", "LEARNING_RATE"):
     value = getattr(train, name)
-    check(f"the kernel does not restate {name}", str(value) in script, False)
+    check(f"the kernel does not restate {name}", str(value) in code, False)
 check("nor name a hyperparameter flag",
       [one for one in ("--rank", "--batch", "--learning-rate", "--max-seq")
        if one in script],

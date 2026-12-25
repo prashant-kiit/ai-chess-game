@@ -254,3 +254,8 @@ training/adapters/*/checkpoints/
 # run from the repo's own train.py and the sets, so there is nothing in it
 # that is not already tracked or already somewhere else.
 .kaggle-run/
+
+# Lc0 archives and everything cut from them — gigabytes, all regenerable
+training/archives/
+training/rows.jsonl
+training/sets/

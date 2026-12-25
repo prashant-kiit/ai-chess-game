@@ -46,10 +46,12 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from publish import POINT  # noqa: E402
+from train import ALLOCATOR  # noqa: E402
 
 ACCELERATOR = "NvidiaTeslaT4"
 """Kaggle's name for GPU T4 x2, confirmed from the `kaggle` client's own
@@ -125,14 +127,23 @@ def main(argv: list[str] | None = None) -> int:
     print((code / "run.py").read_text("utf8"))
     for label, command in sequence:
         print(f"\n# {label}\n{' '.join(command)}")
+        if label == "upload":
+            print(f"\n# wait until {dataset} reports ready, then:")
     if parsed.dry_run:
         return 0
 
     print()
-    for _, command in sequence:
+    for label, command in sequence:
         code_ = subprocess.call(command)
         if code_ != 0:
             return code_
+        if label == "upload":
+            # Not cosmetic: see `wait_ready`. Pushing before this returns
+            # attaches the kernel to nothing.
+            print(f"waiting for {dataset} to be ready on Kaggle ...")
+            code_ = wait_ready(dataset)
+            if code_ != 0:
+                return code_
     print(
         f"\nrunning: https://www.kaggle.com/code/{kernel}\n"
         f"  watch:  python3 -I training/kaggle_run.py --point {parsed.point} --status\n"
@@ -173,7 +184,7 @@ def stage(*, work: Path, point: str, dataset: str, kernel: str,
 
     (code / "run.py").write_text(
         kernel_script(
-            dataset=dataset.split("/")[-1], point=point,
+            dataset=dataset, point=point,  # owner/slug: the mount path needs both
             sets=(sets[0].name, sets[1].name), trl=parsed.trl,
             steps=parsed.steps, fixed_steps=parsed.fixed_steps,
             resume_from=parsed.resume_from,
@@ -191,8 +202,15 @@ def stage(*, work: Path, point: str, dataset: str, kernel: str,
 
 
 def dataset_metadata(dataset: str) -> dict:
+    """The dataset's own metadata.
+
+    **The title is the slug, for the same reason the kernel's is.** Kaggle
+    slugifies the title, and the input directory a kernel sees is named after
+    the result -- so a prose title here mounts the sets at a path the kernel was
+    never told about. Same trap, second place. See `kernel_metadata`.
+    """
     return {
-        "title": "ai-chess searchless fine-tune sets",
+        "title": dataset.split("/")[-1],
         "id": dataset,
         "licenses": [{"name": "CC0-1.0"}],
     }
@@ -211,7 +229,13 @@ def kernel_metadata(kernel: str, dataset: str, *, point: str,
     """
     return {
         "id": kernel,
-        "title": f"ai-chess searchless fine-tune — {point}",
+        # **The title, not the id, decides the slug.** Kaggle slugifies the
+        # title and warns -- not errors -- when the result does not match `id`,
+        # so a prose title put the first real run at
+        # `ai-chess-searchless-fine-tune-0010k` while `--status` asked after
+        # `ai-chess-train-0010k` and got a permission error. The title is
+        # therefore the slug itself, spelled out.
+        "title": f"{kernel.split('/')[-1]}",
         "code_file": "run.py",
         "language": "python",
         "kernel_type": "script",
@@ -249,6 +273,21 @@ def kernel_script(*, dataset: str, point: str, sets: tuple[str, str], trl: str,
         "",
         f'subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "trl=={trl}"])',
         "",
+        "# Kaggle's image ships torchao 0.10.0, and peft refuses to sit beside",
+        "# anything below 0.16.0: `is_torchao_available()` *raises* from inside the",
+        "# LoRA dispatcher, before a single step runs. **Removed, not upgraded** --",
+        "# nothing here quantizes (ADR-0026: unquantized f16 everywhere), and an",
+        "# upgrade drags a wheel that has to match torch 2.11+cu130 to fix a",
+        "# library this run never calls. Measured on the first real run, 2026-12-25.",
+        'subprocess.check_call([sys.executable, "-m", "pip", "uninstall", "-y", "-q", "torchao"])',
+        "",
+        "# **Before the first CUDA call, including the preflight's.** The",
+        "# allocator reads this once, when it starts; setting it inside train.py",
+        "# would be too late here, because the preflight below has already",
+        "# initialised CUDA by then. See train.py's ALLOCATOR.",
+        "import os",
+        f'os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "{ALLOCATOR}")',
+        "",
         "# Preflight, in the run's own log: which card, which precision, which stack.",
         "# A session that quietly came up without a GPU should say so in its first",
         "# ten seconds, not in its twelfth hour.",
@@ -260,7 +299,26 @@ def kernel_script(*, dataset: str, point: str, sets: tuple[str, str], trl: str,
         "    p = torch.cuda.get_device_properties(i)",
         '    print(f"  [{i}] {p.name} {p.total_memory/1e9:.1f} GB sm_{p.major}{p.minor}")',
         "",
-        f'DATA = "/kaggle/input/{dataset}"',
+        "# Measured, not guessed: a kernel mounts a dataset at",
+        "# /kaggle/input/datasets/<owner>/<slug>, which the manifest of the",
+        "# 2026-12-25 run recorded. The owner is part of it, so this takes",
+        "# `dataset` whole rather than its last segment.",
+        f'DATA = "/kaggle/input/datasets/{dataset}"',
+        "",
+        "# **Look, do not assume.** The mount path is Kaggle's to choose, and a",
+        "# wrong one is indistinguishable from a missing upload: both arrive as",
+        "# `ModuleNotFoundError: No module named 'train'` with nothing to go on.",
+        "# Measured on the first real run, 2026-12-25.",
+        "import glob",
+        'if not os.path.isfile(DATA + "/train.py"):',
+        '    print(f"no train.py at {DATA}; what is mounted:")',
+        '    for root, _, files in os.walk("/kaggle/input"):',
+        '        print("  ", root, sorted(files)[:20])',
+        '    found = glob.glob("/kaggle/input/**/train.py", recursive=True)',
+        "    if not found:",
+        '        raise SystemExit("train.py is in no mounted dataset — re-upload the sets")',
+        "    DATA = os.path.dirname(found[0])",
+        '    print("using", DATA)',
         "sys.path.insert(0, DATA)",
     ]
     if resume_from:
@@ -307,6 +365,39 @@ def exists(dataset: str) -> bool:
         ["kaggle", "datasets", "status", dataset], capture_output=True, text=True
     )
     return done.returncode == 0 and "404" not in done.stdout
+
+
+POLL = 10
+"""Seconds between asks while waiting for a dataset to finish creating."""
+
+READY = re.compile(r"\bready\b", re.I)
+
+
+def wait_ready(dataset: str, *, timeout: int = 900) -> int:
+    """Block until Kaggle has finished making the dataset.
+
+    **`datasets create` returns when the upload is accepted, not when the
+    dataset exists.** A kernel pushed inside that gap is attached to nothing:
+    Kaggle answers `The following are not valid dataset sources` -- a warning,
+    not an error, so the push succeeds -- and the run starts with no data and
+    dies on `from train import main`. Measured on the first real run, 2026-12-25.
+    """
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        done = subprocess.run(
+            ["kaggle", "datasets", "status", dataset], capture_output=True, text=True
+        )
+        state = (done.stdout or done.stderr).strip()
+        if done.returncode == 0 and READY.search(state):
+            return 0
+        if "error" in state.lower():
+            print(f"{dataset} failed to create: {state}", file=sys.stderr)
+            return 1
+        print(f"  {dataset}: {state or 'pending'}")
+        time.sleep(POLL)
+    print(f"{dataset} still not ready after {timeout}s -- push by hand once it is",
+          file=sys.stderr)
+    return 1
 
 
 def whoami() -> str | None:

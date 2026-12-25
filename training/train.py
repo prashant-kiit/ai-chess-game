@@ -139,6 +139,29 @@ idea; it is also a different point, and this spec moves a toolchain and changes
 nothing about what is claimed. Pinned and recorded so the next person can change
 it deliberately."""
 
+GRADIENT_CHECKPOINTING = True
+"""Recompute activations in the backward pass rather than keeping them.
+
+**Not a hyperparameter**, and the distinction matters: it changes what the run
+*costs*, never what it produces. The gradients, the weights and the selected
+checkpoint are the same with it on or off, so it is not a second thing the curve
+could be about -- unlike rank, which is (ADR-0025).
+
+On, because a T4 will not otherwise hold `trl`'s loss: `compute_loss` builds a
+`batch x sequence x vocab` logits tensor and Qwen3's vocabulary is ~152k, so a
+full-length batch of 4 is gigabytes before `.contiguous()` copies it. Measured:
+the 2026-12-25 run died of it at step 52 of 2000. Expect roughly a third longer
+for the same result."""
+
+ALLOCATOR = "expandable_segments:True"
+"""How `torch` arranges GPU memory, via `PYTORCH_CUDA_ALLOC_CONF`.
+
+Also not a hyperparameter. The 2026-12-25 run failed a 3.45 GiB allocation while
+5.30 GiB of the same card sat reserved-but-unallocated -- fragmentation, not
+capacity. An expandable arena gives that back. **Read when the allocator first
+runs, so it has to be set before anything touches CUDA**, which is why the Kaggle
+launcher sets it too, above its own preflight."""
+
 
 def main(argv: list[str] | None = None) -> int:
     parsed = parser().parse_args(argv)
@@ -255,6 +278,15 @@ def plan(*, model: str, out: Path, steps: int) -> dict:
             "seed": SEED,
             "data_seed": SEED,
             "completion_only_loss": COMPLETION_ONLY_LOSS,
+            # **Memory, not a hyperparameter.** Recomputing activations in the
+            # backward pass instead of holding them gives identical gradients
+            # and identical weights -- it buys room with time, nothing else, so
+            # it is not a second thing the curve could be about (ADR-0025).
+            # Needed because `trl`'s loss materialises a batch x 1024 x 152k
+            # logits tensor and a T4's 16 GB will not hold it beside the
+            # activations: measured, 2026-12-25, OOM at step 52 of 2000.
+            "gradient_checkpointing": GRADIENT_CHECKPOINTING,
+            "gradient_checkpointing_kwargs": {"use_reentrant": False},
             "report_to": [],
         },
     }
@@ -483,6 +515,11 @@ def pin_one_gpu() -> None:
     visible = os.environ.get("CUDA_VISIBLE_DEVICES", "0").split(",")
     os.environ["CUDA_VISIBLE_DEVICES"] = (visible[0].strip() or "0")
     os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
+    # Fragmentation, not capacity, took the 2026-12-25 run down: 5.30 GiB of a
+    # 14.56 GiB card was reserved-but-unallocated when a 3.45 GiB allocation
+    # failed. An expandable arena hands that back instead of stranding it.
+    # Set here too, for a machine whose launcher does not set it.
+    os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", ALLOCATOR)
 
 
 def run_training(settings: dict, data: Path, *, resume: bool) -> dict:
